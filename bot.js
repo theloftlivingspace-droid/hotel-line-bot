@@ -411,8 +411,8 @@ function filterByDate(rows, targetDate) {
     if (/\b363\b/.test(String(room))) continue;  // ห้อง 363 (Mycondo) ไม่ส่งแม่บ้าน
     // ห้อง cancel/ยกเลิก ไม่ส่งเข้ากลุ่มแม่บ้าน
     if (/cancel|ยกเลิก/i.test(room)) continue;
-    // รายงานอัตโนมัตินี้แสดงเฉพาะ note มัดจำที่ระบบสร้างเอง ไม่แสดง note ที่พิมพ์เองจาก admin dashboard
-    const displayNote = (note && note.indexOf("มัดจำ") !== -1) ? note : "";
+    // แสดงทุกโน้ตจากชีทในรายงานประจำวัน (ทั้งโน้ตมัดจำที่ระบบสร้าง และโน้ตที่พิมพ์เองจาก admin dashboard)
+    const displayNote = note || "";
     const guests = guestsFromRow(row, guestIdx); // null = ไม่มีข้อมูล → แสดง "ไม่ระบุ"
     if (checkIn === targetDate)  checkIns.push({ room, guest, note: displayNote, guests });
     if (checkOut === targetDate) checkOuts.push({ room, guest, note: displayNote, guests });
