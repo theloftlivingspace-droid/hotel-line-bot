@@ -144,7 +144,7 @@ async function extractSlip(base64Image) {
       },
       body: JSON.stringify({
         model: process.env.SLIP_AI_MODEL || DEFAULT_MODEL,
-        max_tokens: 300,
+        max_tokens: 1500,
         system: SYSTEM,
         messages: [{
           role: "user",
@@ -158,7 +158,12 @@ async function extractSlip(base64Image) {
     if (!res.ok) { console.warn(`[slip-ai] API ${res.status}`); return null; }
     const data = await res.json();
     const text = (data.content || []).find((b) => b.type === "text")?.text;
-    return normalizeSlip(parseJsonLoose(text));
+    const slip = normalizeSlip(parseJsonLoose(text));
+    if (!slip) {
+      const blocks = (data.content || []).map((b) => b.type).join(",") || "none";
+      console.warn(`[slip-ai] parse failed stop_reason=${data.stop_reason} blocks=${blocks}`);
+    }
+    return slip;
   } catch (e) {
     console.warn("[slip-ai] extract failed:", e.name === "AbortError" ? "timeout" : e.message);
     return null;
@@ -170,12 +175,13 @@ async function extractSlip(base64Image) {
 // เติมผลลง payment (mutate) — ไม่ throw, ไม่แตะ status ; deps.extract ไว้ให้ test ฉีด mock
 async function applySlipAI(payment, base64Image, existingPayments, deps = {}) {
   try {
-    if (process.env.SLIP_AI_ENABLED === "0") return payment;
+    if (process.env.SLIP_AI_ENABLED === "0") { console.log("[slip-ai] skipped: disabled (SLIP_AI_ENABLED=0)"); return payment; }
     const extract = deps.extract || (process.env.ANTHROPIC_API_KEY ? extractSlip : null);
-    if (!extract || !base64Image) return payment;
+    if (!extract) { console.warn("[slip-ai] skipped: ANTHROPIC_API_KEY not set"); return payment; }
+    if (!base64Image) { console.warn("[slip-ai] skipped: no image"); return payment; }
 
     const slip = await extract(base64Image);
-    if (!slip) return payment;
+    if (!slip) { console.warn(`[slip-ai] id=${payment.id} no result (see previous [slip-ai] line)`); return payment; }
 
     const seenRefs = new Set((existingPayments || []).map((p) => p.refNo).filter(Boolean));
     const ev = evaluateSlip(slip, { expectedAmount: payment.expectedAmount, receivedAt: payment.receivedAt }, seenRefs);
