@@ -1195,7 +1195,10 @@ async function handleImageMessage(event) {
       status: "pending_review",
       receivedAt: new Date().toISOString(),
     };
-    const payments = await loadPayments(); payments.unshift(payment); await savePayments(payments.slice(0, 200));
+    const payments = await loadPayments();
+    // AI อ่านสลิปเติมยอด/ธนาคาร/วันที่ให้แอดมิน (ไม่ตอบผู้เช่า ไม่เปลี่ยน status ; ล้มเหลว = ข้าม)
+    await applySlipAI(payment, base64, payments);
+    payments.unshift(payment); await savePayments(payments.slice(0, 200));
 
     console.log(`[Slip] ห้อง ${roomList} - รับสลิปแล้ว id=${paymentId}`);
     notifyNewSlip(payment).catch((e) => console.error("[slip-push] notify error:", e.message));
@@ -2351,6 +2354,7 @@ console.log("Email Sync พร้อมทำงาน (ทุก 30 นาท�
 const { registerPushRoutes, runBadgeCheck } = require("./push-badge");
 registerPushRoutes(app);
 const { registerSlipPushRoutes, notifyNewSlip } = require("./slip-push");
+const { applySlipAI } = require("./slip-ai");
 registerSlipPushRoutes(app, adminAuth);
 console.log("Push badge (booking/invoice/stock) พร้อมทำงาน (ทุก 5 นาที)");
 console.log("GOOGLE_SHEET_ID:", process.env.GOOGLE_SHEET_ID || "(ไม่พบ)");

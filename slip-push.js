@@ -115,6 +115,7 @@ async function notifyNewSlip(payment) {
     `ห้อง ${payment.roomNumber || "-"}`,
     payment.tenantName || null,
     amount || null,
+    payment.aiNote || null,
   ].filter(Boolean).join(" · ");
 
   const count = await getPendingCount();
