@@ -17,6 +17,7 @@ const {
   writeGuestsToRow, writeGuestsToRows,
 } = require("./guests");
 const { buildRoomNameIndex, fillRoomName } = require("./room-name");
+const { extractStayDateStrings } = require("./airbnb-dates"); // วันเช็คอิน/เอาท์ของอีเมล Airbnb 363 (รองรับปีกำกับ)
 const FC = require("./flex-cards"); // การ์ด navy/ทอง
 
 const GMAIL_USER   = process.env.GMAIL_USER;
@@ -574,52 +575,14 @@ function parseAirbnbDirectEmail(email) {
                  || combined.match(/Confirmation code[:\s]+([A-Z0-9]{6,12})/i);
   const confCode = confMatch ? confMatch[1] : null;
 
-  // วันที่จาก HTML: <...class="heading2...">Sat, Jun 20<  และ  >Sun, Jul 12<
-  // Airbnb email มี 2 วัน (checkin, checkout) ใน format "Day, Mon DD"
-  const htmlDates = [];
-  rawHtml.replace(/>((Mon|Tue|Wed|Thu|Fri|Sat|Sun), (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2})</g,
-    (_, d) => htmlDates.push(d));
-  // Fallback 1: text body / combined สองวันติดกัน
-  const dateLineMatch = combined.match(
-    /(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+([A-Za-z]+ \d{1,2})\s+(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+([A-Za-z]+ \d{1,2})/
-  );
-  // Fallback 2: "will arrive on" / "check out on"
-  const inMatchFb  = combined.match(/will arrive on ([A-Za-z]+ \d{1,2},?\s*\d{0,4})/i);
-  const outMatchFb = combined.match(/check out on ([A-Za-z]+ \d{1,2},?\s*\d{0,4})/i);
-  // Fallback 3: subject "arrives MMM DD" — ได้แค่ checkin (checkout จาก htmlBody ถ้ามี)
-  const subjectInMatch = subject.match(/arrives\s+([A-Za-z]+ \d{1,2})/i);
-  // Fallback 4: htmlBody stripped text — ดึงวันที่คู่จาก "Mon DD - Mon DD" หรือ "Mon DD to Mon DD"
-  const htmlBodyDates = [];
-  htmlBody.replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\b/gi,
-    (_, m, d) => htmlBodyDates.push(m + " " + d));
-
-  let checkIn, checkOut;
-  if (htmlDates.length >= 2) {
-    checkIn  = isoDate(htmlDates[0]);
-    checkOut = isoDate(htmlDates[1]);
-  } else if (dateLineMatch) {
-    checkIn  = isoDate(dateLineMatch[1]);
-    checkOut = isoDate(dateLineMatch[2]);
-  } else if (inMatchFb && outMatchFb) {
-    checkIn  = isoDate(inMatchFb[1]);
-    checkOut = isoDate(outMatchFb[1]);
-  } else if (htmlBodyDates.length >= 2) {
-    checkIn  = isoDate(htmlBodyDates[0]);
-    checkOut = isoDate(htmlBodyDates[1]);
-  } else if (subjectInMatch) {
-    // มีแค่ checkin จาก subject — ดึง checkout จาก htmlBody วันแรกที่ต่างจาก checkin
-    checkIn = isoDate(subjectInMatch[1]);
-    const ci = checkIn;
-    const coCandidate = htmlBodyDates.find(d => isoDate(d) && isoDate(d) !== ci);
-    checkOut = coCandidate ? isoDate(coCandidate) : null;
-  } else {
-    checkIn  = null;
-    checkOut = null;
-  }
+  // วันที่ — ดูรายละเอียดและเหตุผลใน airbnb-dates.js (รองรับอีเมลที่มีปีกำกับเมื่อจองข้ามปี และกันเคส 0 คืน)
+  const dates = extractStayDateStrings({ rawHtml, combined, subject, htmlBody });
+  const checkIn  = dates ? isoDate(dates.checkIn)  : null;
+  let   checkOut = dates ? isoDate(dates.checkOut) : null;
 
   checkOut = fixYearRollover(checkIn, checkOut);
 
-  if (!guest || !checkIn || !checkOut) {
+  if (!guest || !checkIn || !checkOut || checkOut <= checkIn) {
     console.log("❌ parseAirbnbDirect FAIL: listing=" + listingId + " guest=" + guest + " in=" + checkIn + " out=" + checkOut);
     return null;
   }
@@ -1215,7 +1178,7 @@ async function _syncEmailsImpl() {
   }
 }
 
-module.exports = { syncEmails, handleLineReply };
+module.exports = { syncEmails, handleLineReply, parseAirbnbDirectEmail };
 
 console.log("Email Sync พร้อมทำงาน (ทุก 30 นาที)");
 cron.schedule("*/30 * * * *", syncEmails, { timezone: "Asia/Bangkok" });

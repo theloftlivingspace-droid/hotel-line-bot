@@ -12,7 +12,8 @@
     "test:guests": "node tests/guests.test.js",
     "test:moveout": "node tests/moveout.test.js",
     "test:rent-termination": "node tests/rent-termination.test.js",
-    "test:slip-ai": "node tests/slip-ai.test.js"
+    "test:slip-ai": "node tests/slip-ai.test.js",
+    "test:airbnb-dates": "node tests/airbnb-dates.test.js"
   },
   "dependencies": {
     "axios":         "^1.7.2",
