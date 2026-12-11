@@ -12,6 +12,8 @@
 //      RENT_RECEIPT_SECRET (ตรงกับ Script Property ฝั่ง GAS)
 //      RENT_RECEIPT_TIMEOUT_MS (ค่าเริ่มต้น 300000)
 
+const { lateFee } = require("./slip-ai");
+
 const MAX_ROOMS = 20;
 
 function getMode(env) {
@@ -51,16 +53,33 @@ function shouldRequestReceipt(payment, env) {
   if (getMode(env) === "off") return { ok: false, reason: "mode_off" };
   if (!env.RENT_RECEIPT_GAS_URL || !env.RENT_RECEIPT_SECRET) return { ok: false, reason: "not_configured" };
   if (!payment || payment.status !== "confirmed") return { ok: false, reason: "not_confirmed" };
-  if (payment.manualEntry) return { ok: false, reason: "manual_entry" };
+  // รายการที่แอดมินคีย์เอง: ออกอัตโนมัติเฉพาะที่แนบรูปสลิป (ไม่มีรูปอาจเป็นเงินสด ซึ่งไม่ใช่การโอน)
+  if (payment.manualEntry && payment.hasSlipImage !== true) return { ok: false, reason: "manual_no_image" };
   if (payment.receipt) return { ok: false, reason: "already_requested" };
   if (payment.amountMatch !== true || payment.slipAmount == null) return { ok: false, reason: "amount_not_verified" };
   if (Array.isArray(payment.aiFlags) && payment.aiFlags.length) return { ok: false, reason: "ai_flags:" + payment.aiFlags.join(",") };
   return { ok: true };
 }
 
+// ยอดที่แอดมินคีย์เอง ต้องเท่าผลรวมค่าเช่าของห้องในคอนโซล (หรือรวมค่าปรับของวันนั้น) ไม่งั้นไม่ออกอัตโนมัติ
+function manualAmountCheck(payment, roomsStore) {
+  const wanted = String(payment.roomNumber || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const all = Object.values(roomsStore || {});
+  let sum = 0;
+  for (const num of wanted) {
+    const r = all.find((x) => String(x.roomNumber) === num);
+    if (!r || !(Number(r.amount) > 0)) return { ok: false, reason: `ไม่พบยอดค่าเช่าของห้อง ${num} ในคอนโซล` };
+    sum += Number(r.amount);
+  }
+  const fee = lateFee(payment.receivedAt || new Date().toISOString());
+  const slip = Number(payment.slipAmount);
+  if (Math.abs(slip - sum) < 1 || Math.abs(slip - (sum + fee)) < 1) return { ok: true, sum, fee };
+  return { ok: false, reason: `ยอดที่คีย์ (${slip.toLocaleString("th-TH")}) ไม่ตรงกับค่าเช่ารวมของห้อง (${sum.toLocaleString("th-TH")}${fee ? ` หรือรวมค่าปรับ ${(sum + fee).toLocaleString("th-TH")}` : ""})` };
+}
+
 const SKIP_TEXT = {
   mode_off: null, not_configured: null, not_confirmed: null, already_requested: null,
-  manual_entry: "รายการที่แอดมินคีย์เอง",
+  manual_no_image: "รายการที่คีย์เองไม่มีรูปสลิป (อาจเป็นเงินสด)",
   amount_not_verified: "ยอดสลิปยังไม่ได้ตรวจว่าตรง",
 };
 
@@ -119,7 +138,15 @@ async function handleConfirmedPayment(paymentId, deps) {
   }
 
   const mode = getMode(env);
-  const { rooms, missing } = selectRentRooms(payment.roomNumber, await deps.loadRooms());
+  const roomsStore = await deps.loadRooms();
+  if (payment.manualEntry) {
+    const chk = manualAmountCheck(payment, roomsStore);
+    if (!chk.ok) {
+      await deps.linePush(deps.adminUser, [{ type: "text", text: `🧾 ไม่ออกใบเสร็จอัตโนมัติ ห้อง ${payment.roomNumber}\n${chk.reason}\nกรุณาตรวจยอด หรือออกเองใน Apartmentery` }]).catch(() => {});
+      return { skipped: "manual_amount" };
+    }
+  }
+  const { rooms, missing } = selectRentRooms(payment.roomNumber, roomsStore);
   let outcome;
   if (!rooms.length) outcome = { results: [] };
   else if (rooms.length > MAX_ROOMS) outcome = { error: `เกิน ${MAX_ROOMS} ห้องต่อสลิป` };
@@ -140,4 +167,4 @@ async function handleConfirmedPayment(paymentId, deps) {
   return outcome;
 }
 
-module.exports = { getMode, selectRentRooms, paidDateFor, shouldRequestReceipt, formatSummary, handleConfirmedPayment };
+module.exports = { getMode, selectRentRooms, paidDateFor, shouldRequestReceipt, manualAmountCheck, formatSummary, handleConfirmedPayment };

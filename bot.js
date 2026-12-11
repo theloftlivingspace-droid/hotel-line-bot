@@ -1795,12 +1795,18 @@ app.post("/api/payments/manual", adminAuth, async (req, res) => {
     receivedAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     manualEntry: true,
+    hasSlipImage: !!imageBase64, // รูปสลิปถูกแยกไปเก็บใน Redis จึงจำไว้ตรงนี้ (ใช้ตัดสินใจออกใบเสร็จอัตโนมัติ)
   };
   const payments = await loadPayments();
   payments.unshift(payment);
   await savePayments(payments.slice(0, 200));
   console.log(`[Manual Payment] ห้อง ${roomNumber} ยอด ${amount} สถานะ ${status} id=${paymentId}`);
   res.json({ ok: true, id: paymentId });
+  // คีย์สลิปเองแล้วยืนยันเลย -> ออกใบเสร็จเหมือนกดยืนยันปกติ (ถ้าสถานะรอตรวจ จะทำตอนกดยืนยันภายหลัง)
+  if (payment.status === "confirmed") {
+    handleConfirmedPayment(paymentId, { loadPayments, savePayments, loadRooms, linePush, adminUser: ADMIN_USER, fetch, env: process.env })
+      .catch((e) => console.warn("[rent-receipt] failed:", e.message));
+  }
 });
 app.delete("/api/payments/:id", adminAuth, async (req, res) => {
   const payments = await loadPayments();
