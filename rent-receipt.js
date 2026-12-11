@@ -11,6 +11,7 @@
 //      RENT_RECEIPT_GAS_URL (URL web app ของโปรเจกต์ loft-booking-invoice-todo ลงท้าย /exec)
 //      RENT_RECEIPT_SECRET (ตรงกับ Script Property ฝั่ง GAS)
 //      RENT_RECEIPT_TIMEOUT_MS (ค่าเริ่มต้น 300000)
+//      RENT_RECEIPT_NOTIFY (problems = แจ้งเฉพาะที่มีปัญหา [ค่าเริ่มต้น] | all = แจ้งทุกครั้ง)
 
 const { lateFee } = require("./slip-ai");
 
@@ -165,7 +166,15 @@ async function handleConfirmedPayment(paymentId, deps) {
   } catch (e) { console.warn("[rent-receipt] save result failed:", e.message); }
 
   console.log(`[rent-receipt] id=${paymentId} mode=${mode} ` + (outcome.error ? `error=${outcome.error}` : (outcome.results || []).map((r) => `${r.roomNumber}:${r.status}`).join(" ")));
-  await deps.linePush(deps.adminUser, [{ type: "text", text: formatSummary(mode, payment, outcome, missing) }]).catch(() => {});
+  // แจ้งแอดมินเฉพาะเมื่อมีปัญหา (ข้าม/ผิดพลาด/ไม่มีลิงก์) ; สำเร็จเงียบ ดูผลได้ใน payment.receipt และ log
+  // ตั้ง RENT_RECEIPT_NOTIFY=all ถ้าอยากให้แจ้งทุกครั้ง (เช่น ช่วงทดสอบ preview)
+  const results = outcome.results || [];
+  const hasProblem = !!outcome.error || !results.length || (missing || []).length > 0 ||
+    results.some((r) => r.status !== "created" && r.status !== "would_create");
+  const notifyAll = String(env.RENT_RECEIPT_NOTIFY || "").trim().toLowerCase() === "all";
+  if (hasProblem || notifyAll) {
+    await deps.linePush(deps.adminUser, [{ type: "text", text: formatSummary(mode, payment, outcome, missing) }]).catch(() => {});
+  }
   return outcome;
 }
 
