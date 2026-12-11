@@ -1795,7 +1795,6 @@ app.post("/api/payments/manual", adminAuth, async (req, res) => {
     receivedAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     manualEntry: true,
-    hasSlipImage: !!imageBase64, // รูปสลิปถูกแยกไปเก็บใน Redis จึงจำไว้ตรงนี้ (ใช้ตัดสินใจออกใบเสร็จอัตโนมัติ)
   };
   const payments = await loadPayments();
   payments.unshift(payment);

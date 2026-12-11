@@ -53,8 +53,6 @@ function shouldRequestReceipt(payment, env) {
   if (getMode(env) === "off") return { ok: false, reason: "mode_off" };
   if (!env.RENT_RECEIPT_GAS_URL || !env.RENT_RECEIPT_SECRET) return { ok: false, reason: "not_configured" };
   if (!payment || payment.status !== "confirmed") return { ok: false, reason: "not_confirmed" };
-  // รายการที่แอดมินคีย์เอง: ออกอัตโนมัติเฉพาะที่แนบรูปสลิป (ไม่มีรูปอาจเป็นเงินสด ซึ่งไม่ใช่การโอน)
-  if (payment.manualEntry && payment.hasSlipImage !== true) return { ok: false, reason: "manual_no_image" };
   if (payment.receipt) return { ok: false, reason: "already_requested" };
   if (payment.amountMatch !== true || payment.slipAmount == null) return { ok: false, reason: "amount_not_verified" };
   if (Array.isArray(payment.aiFlags) && payment.aiFlags.length) return { ok: false, reason: "ai_flags:" + payment.aiFlags.join(",") };
@@ -79,7 +77,6 @@ function manualAmountCheck(payment, roomsStore) {
 
 const SKIP_TEXT = {
   mode_off: null, not_configured: null, not_confirmed: null, already_requested: null,
-  manual_no_image: "รายการที่คีย์เองไม่มีรูปสลิป (อาจเป็นเงินสด)",
   amount_not_verified: "ยอดสลิปยังไม่ได้ตรวจว่าตรง",
 };
 

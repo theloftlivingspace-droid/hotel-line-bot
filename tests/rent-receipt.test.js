@@ -33,9 +33,7 @@ const pay = (o = {}) => ({ id: "1", roomNumber: "310", status: "confirmed", amou
   assert.strictEqual(R.shouldRequestReceipt(pay(), { ...ENV, RENT_RECEIPT_MODE: "off" }).reason, "mode_off");
   assert.strictEqual(R.shouldRequestReceipt(pay(), { RENT_RECEIPT_MODE: "preview" }).reason, "not_configured");
   assert.strictEqual(R.shouldRequestReceipt(pay({ status: "pending_review" }), ENV).reason, "not_confirmed");
-  assert.strictEqual(R.shouldRequestReceipt(pay({ manualEntry: true }), ENV).reason, "manual_no_image");
-  assert.strictEqual(R.shouldRequestReceipt(pay({ manualEntry: true, hasSlipImage: false }), ENV).reason, "manual_no_image");
-  assert.deepStrictEqual({ ...R.shouldRequestReceipt(pay({ manualEntry: true, hasSlipImage: true }), ENV) }, { ok: true });
+  assert.deepStrictEqual({ ...R.shouldRequestReceipt(pay({ manualEntry: true }), ENV) }, { ok: true }); // คีย์เอง ไม่ต้องมีรูปสลิป
   assert.strictEqual(R.shouldRequestReceipt(pay({ receipt: {} }), ENV).reason, "already_requested");
   assert.strictEqual(R.shouldRequestReceipt(pay({ amountMatch: false }), ENV).reason, "amount_not_verified");
   assert.strictEqual(R.shouldRequestReceipt(pay({ slipAmount: null }), ENV).reason, "amount_not_verified");
@@ -96,21 +94,15 @@ const pay = (o = {}) => ({ id: "1", roomNumber: "310", status: "confirmed", amou
   assert.ok(t.state.pushed[0].includes("ออกเองใน Apartmentery"));
 
   // manual entry: ยอดตรงกับค่าเช่าห้อง -> ออก
-  t = mk(pay({ manualEntry: true, hasSlipImage: true, slipAmount: 4272 }), ok200({ ok: true, mode: "preview", results: [{ roomNumber: "310", status: "would_create" }] }));
+  t = mk(pay({ manualEntry: true, slipAmount: 4272 }), ok200({ ok: true, mode: "preview", results: [{ roomNumber: "310", status: "would_create" }] }));
   await R.handleConfirmedPayment("1", t.deps);
   assert.strictEqual(t.state.calls.length, 1);
 
   // manual entry: ยอดที่คีย์ไม่ตรง -> ไม่เรียก GAS แจ้งแอดมิน
-  t = mk(pay({ manualEntry: true, hasSlipImage: true, slipAmount: 4000 }), ok200({ ok: true, results: [] }));
+  t = mk(pay({ manualEntry: true, slipAmount: 4000 }), ok200({ ok: true, results: [] }));
   await R.handleConfirmedPayment("1", t.deps);
   assert.strictEqual(t.state.calls.length, 0);
   assert.ok(t.state.pushed[0].includes("ไม่ตรงกับค่าเช่ารวม"));
-
-  // manual entry ไม่มีรูป (เงินสด?) -> ไม่เรียก GAS
-  t = mk(pay({ manualEntry: true, slipAmount: 4272 }), ok200({ ok: true, results: [] }));
-  await R.handleConfirmedPayment("1", t.deps);
-  assert.strictEqual(t.state.calls.length, 0);
-  assert.ok(t.state.pushed[0].includes("เงินสด"));
 
   // manualAmountCheck: รวมค่าปรับ (หลังวันที่ 7: 10 ธ.ค. = 3 วัน x 100)
   const lateStore = { a: { roomNumber: "310", amount: 4272 } };
