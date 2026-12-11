@@ -93,10 +93,23 @@ const pay = (o = {}) => ({ id: "1", roomNumber: "310", status: "confirmed", amou
   assert.strictEqual(t.state.calls.length, 0);
   assert.ok(t.state.pushed[0].includes("ออกเองใน Apartmentery"));
 
-  // manual entry: ยอดตรงกับค่าเช่าห้อง -> ออก
+  // วิธีจ่าย: คีย์เองไม่มีรูป = เงินสด ; มีรูป/สลิปจากผู้เช่า = โอน
+  assert.strictEqual(R.paymentMethodFor(pay()), "transfer");
+  assert.strictEqual(R.paymentMethodFor(pay({ manualEntry: true })), "cash");
+  assert.strictEqual(R.paymentMethodFor(pay({ manualEntry: true, hasSlipImage: false })), "cash");
+  assert.strictEqual(R.paymentMethodFor(pay({ manualEntry: true, hasSlipImage: true })), "transfer");
+
+  // manual entry: ยอดตรงกับค่าเช่าห้อง -> ออก (ไม่มีรูป = cash)
   t = mk(pay({ manualEntry: true, slipAmount: 4272 }), ok200({ ok: true, mode: "preview", results: [{ roomNumber: "310", status: "would_create" }] }));
   await R.handleConfirmedPayment("1", t.deps);
   assert.strictEqual(t.state.calls.length, 1);
+  assert.strictEqual(t.state.calls[0].body.method, "cash");
+  assert.ok(t.state.pushed[0].includes("เงินสด"));
+
+  // manual entry ที่แนบรูป -> โอน
+  t = mk(pay({ manualEntry: true, hasSlipImage: true, slipAmount: 4272 }), ok200({ ok: true, mode: "preview", results: [{ roomNumber: "310", status: "would_create" }] }));
+  await R.handleConfirmedPayment("1", t.deps);
+  assert.strictEqual(t.state.calls[0].body.method, "transfer");
 
   // manual entry: ยอดที่คีย์ไม่ตรง -> ไม่เรียก GAS แจ้งแอดมิน
   t = mk(pay({ manualEntry: true, slipAmount: 4000 }), ok200({ ok: true, results: [] }));

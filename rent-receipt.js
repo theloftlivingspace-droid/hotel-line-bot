@@ -48,6 +48,11 @@ function paidDateFor(payment) {
   return m[1];
 }
 
+// วิธีจ่ายในใบเสร็จ: คีย์เองและไม่มีรูปสลิป = เงินสด (ตามที่ Nathan กำหนด) ที่เหลือ = โอน
+function paymentMethodFor(payment) {
+  return payment && payment.manualEntry && payment.hasSlipImage !== true ? "cash" : "transfer";
+}
+
 // ควรขอออกใบเสร็จอัตโนมัติไหม -> {ok, reason}
 function shouldRequestReceipt(payment, env) {
   if (getMode(env) === "off") return { ok: false, reason: "mode_off" };
@@ -82,7 +87,7 @@ const SKIP_TEXT = {
 
 function formatSummary(mode, payment, outcome, missing) {
   const tag = mode === "create" ? "ออกจริง" : "ทดสอบ ยังไม่ออกจริง";
-  const head = `🧾 ใบเสร็จ Apartmentery (${tag})\n🏠 ห้อง ${payment.roomNumber}`;
+  const head = `🧾 ใบเสร็จ Apartmentery (${tag}${paymentMethodFor(payment) === "cash" ? " · เงินสด" : ""})\n🏠 ห้อง ${payment.roomNumber}`;
   if (outcome.error) return `${head}\n⚠️ ทำไม่สำเร็จ: ${outcome.error}\nกรุณาออกใบเสร็จเองใน Apartmentery`;
   const lines = (outcome.results || []).map((r) => {
     if (r.status === "created") return `✅ ${r.roomNumber} ออกใบเสร็จแล้ว`;
@@ -147,7 +152,7 @@ async function handleConfirmedPayment(paymentId, deps) {
   let outcome;
   if (!rooms.length) outcome = { results: [] };
   else if (rooms.length > MAX_ROOMS) outcome = { error: `เกิน ${MAX_ROOMS} ห้องต่อสลิป` };
-  else outcome = await callGas(env, { action: "rentReceipt", secret: env.RENT_RECEIPT_SECRET, mode, paymentId: payment.id, paidDate: paidDateFor(payment), method: "transfer", rooms }, deps.fetch);
+  else outcome = await callGas(env, { action: "rentReceipt", secret: env.RENT_RECEIPT_SECRET, mode, paymentId: payment.id, paidDate: paidDateFor(payment), method: paymentMethodFor(payment), rooms }, deps.fetch);
 
   // บันทึกผลลง payment (โหลดใหม่ กันชนกับการแก้ไขอื่นระหว่างรอ GAS)
   try {
@@ -164,4 +169,4 @@ async function handleConfirmedPayment(paymentId, deps) {
   return outcome;
 }
 
-module.exports = { getMode, selectRentRooms, paidDateFor, shouldRequestReceipt, manualAmountCheck, formatSummary, handleConfirmedPayment };
+module.exports = { paymentMethodFor, getMode, selectRentRooms, paidDateFor, shouldRequestReceipt, manualAmountCheck, formatSummary, handleConfirmedPayment };
