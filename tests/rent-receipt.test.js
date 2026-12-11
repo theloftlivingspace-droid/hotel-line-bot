@@ -64,8 +64,25 @@ const pay = (o = {}) => ({ id: "1", roomNumber: "310", status: "confirmed", amou
   assert.deepStrictEqual(t.state.calls[0].body.rooms.map((r) => r.roomNumber), ["310"]);
   assert.strictEqual(t.state.payments[0].receipt.results[0].status, "would_create");
   assert.deepStrictEqual(t.state.payments[0].receipt.missing, ["408"]);
-  assert.ok(t.state.pushed[0].includes("ออกได้") && t.state.pushed[0].includes("408"));
+  assert.ok(t.state.pushed[0].includes("ออกได้") && t.state.pushed[0].includes("408")); // 408 ไม่มีลิงก์ = มีปัญหา -> แจ้ง
   assert.ok(!JSON.stringify(t.state.payments[0].receipt).includes("aprty")); // ไม่เก็บลิงก์
+
+  // ทุกห้องสำเร็จ -> เงียบ (แต่บันทึกผลลง payment) ; NOTIFY=all -> แจ้ง
+  t = mk(pay(), ok200({ ok: true, mode: "preview", results: [{ roomNumber: "310", status: "would_create" }] }));
+  await R.handleConfirmedPayment("1", t.deps);
+  assert.strictEqual(t.state.pushed.length, 0);
+  assert.strictEqual(t.state.payments[0].receipt.results[0].status, "would_create");
+  t = mk(pay(), ok200({ ok: true, mode: "create", results: [{ roomNumber: "310", status: "created", receiptId: "9" }] }));
+  await R.handleConfirmedPayment("1", t.deps);
+  assert.strictEqual(t.state.pushed.length, 0);
+  t = mk(pay(), ok200({ ok: true, mode: "preview", results: [{ roomNumber: "310", status: "would_create" }] }));
+  t.deps.env = { ...ENV, RENT_RECEIPT_NOTIFY: "all" };
+  await R.handleConfirmedPayment("1", t.deps);
+  assert.strictEqual(t.state.pushed.length, 1);
+  // ห้องหนึ่งข้าม -> แจ้ง
+  t = mk(pay(), ok200({ ok: true, mode: "create", results: [{ roomNumber: "310", status: "skipped", reason: "invoice_already_paid" }] }));
+  await R.handleConfirmedPayment("1", t.deps);
+  assert.strictEqual(t.state.pushed.length, 1);
 
   // already requested -> second call does nothing
   await R.handleConfirmedPayment("1", t.deps);
@@ -104,7 +121,8 @@ const pay = (o = {}) => ({ id: "1", roomNumber: "310", status: "confirmed", amou
   await R.handleConfirmedPayment("1", t.deps);
   assert.strictEqual(t.state.calls.length, 1);
   assert.strictEqual(t.state.calls[0].body.method, "cash");
-  assert.ok(t.state.pushed[0].includes("เงินสด"));
+  assert.strictEqual(t.state.pushed.length, 0); // สำเร็จ = เงียบ
+  assert.ok(R.formatSummary("create", pay({ manualEntry: true }), { results: [{ roomNumber: "310", status: "created" }] }, []).includes("เงินสด"));
 
   // manual entry ที่แนบรูป -> โอน
   t = mk(pay({ manualEntry: true, hasSlipImage: true, slipAmount: 4272 }), ok200({ ok: true, mode: "preview", results: [{ roomNumber: "310", status: "would_create" }] }));
