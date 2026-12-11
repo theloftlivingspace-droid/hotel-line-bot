@@ -1761,6 +1761,7 @@ app.patch("/api/payments/:id", adminAuth, async (req, res) => {
   const { status, note } = req.body; const payments = await loadPayments();
   const idx = payments.findIndex(p => p.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: "ไม่พบรายการ" });
+  const wasConfirmed = payments[idx].status === "confirmed";
   payments[idx].status = status; payments[idx].note = note || ""; payments[idx].updatedAt = new Date().toISOString();
   await savePayments(payments);
   const p = payments[idx];
@@ -1769,6 +1770,11 @@ app.patch("/api/payments/:id", adminAuth, async (req, res) => {
     linePush(p.userId, [{ type: "text", text: msg }]).catch(() => {});
   }
   res.json(payments[idx]);
+  // ออกใบเสร็จใน Apartmentery (ปิดไว้ถ้า RENT_RECEIPT_MODE=off) — ทำหลังตอบแอดมินแล้ว ไม่กระทบการยืนยัน
+  if (status === "confirmed" && !wasConfirmed) {
+    handleConfirmedPayment(p.id, { loadPayments, savePayments, loadRooms, linePush, adminUser: ADMIN_USER, fetch, env: process.env })
+      .catch((e) => console.warn("[rent-receipt] failed:", e.message));
+  }
 });
 app.post("/api/payments/manual", adminAuth, async (req, res) => {
   const { roomNumber, tenantName, amount, status, imageBase64 } = req.body;
@@ -2355,6 +2361,7 @@ const { registerPushRoutes, runBadgeCheck } = require("./push-badge");
 registerPushRoutes(app);
 const { registerSlipPushRoutes, notifyNewSlip } = require("./slip-push");
 const { applySlipAI } = require("./slip-ai");
+const { handleConfirmedPayment } = require("./rent-receipt");
 registerSlipPushRoutes(app, adminAuth);
 console.log("Push badge (booking/invoice/stock) พร้อมทำงาน (ทุก 5 นาที)");
 console.log("GOOGLE_SHEET_ID:", process.env.GOOGLE_SHEET_ID || "(ไม่พบ)");
