@@ -54,6 +54,18 @@ function paymentMethodFor(payment) {
   return payment && payment.manualEntry && payment.hasSlipImage !== true ? "cash" : "transfer";
 }
 
+// หมายเหตุบนใบเสร็จ = ยอดค่าปรับ (แทนข้อความมาตรฐานของสาขา) ; ไม่มีค่าปรับ = ว่าง
+// ค่าปรับคิดต่อสลิป (ไม่ใช่ต่อห้อง) จึงใส่เฉพาะใบเสร็จของห้องแรก
+function feeNoteFor(payment, roomsStore) {
+  const fee = lateFee(payment.receivedAt || new Date().toISOString());
+  if (!fee) return "";
+  const all = Object.values(roomsStore || {});
+  const sum = String(payment.roomNumber || "").split(",").map((x) => x.trim()).filter(Boolean)
+    .reduce((acc, num) => { const r = all.find((x) => String(x.roomNumber) === num); return acc + (r ? Number(r.amount) || 0 : 0); }, 0);
+  const received = Number(payment.slipAmount) + 1 > sum + fee;
+  return `ค่าปรับชำระล่าช้า ${fee / 100} วัน × 100 = ${fee.toLocaleString("th-TH")} บาท` + (received ? " (รับแล้ว แยกจากใบเสร็จนี้)" : " (ยังไม่ได้รับ)");
+}
+
 // ควรขอออกใบเสร็จอัตโนมัติไหม -> {ok, reason}
 function shouldRequestReceipt(payment, env) {
   if (getMode(env) === "off") return { ok: false, reason: "mode_off" };
@@ -150,6 +162,8 @@ async function handleConfirmedPayment(paymentId, deps) {
     }
   }
   const { rooms, missing } = selectRentRooms(payment.roomNumber, roomsStore);
+  const feeNote = feeNoteFor(payment, roomsStore);
+  rooms.forEach((r, i) => { r.note = i === 0 ? feeNote : ""; });
   let outcome;
   if (!rooms.length) outcome = { results: [] };
   else if (rooms.length > MAX_ROOMS) outcome = { error: `เกิน ${MAX_ROOMS} ห้องต่อสลิป` };
@@ -178,4 +192,4 @@ async function handleConfirmedPayment(paymentId, deps) {
   return outcome;
 }
 
-module.exports = { paymentMethodFor, getMode, selectRentRooms, paidDateFor, shouldRequestReceipt, manualAmountCheck, formatSummary, handleConfirmedPayment };
+module.exports = { feeNoteFor, paymentMethodFor, getMode, selectRentRooms, paidDateFor, shouldRequestReceipt, manualAmountCheck, formatSummary, handleConfirmedPayment };

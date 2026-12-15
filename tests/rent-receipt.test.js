@@ -116,6 +116,18 @@ const pay = (o = {}) => ({ id: "1", roomNumber: "310", status: "confirmed", amou
   assert.strictEqual(R.paymentMethodFor(pay({ manualEntry: true, hasSlipImage: false })), "cash");
   assert.strictEqual(R.paymentMethodFor(pay({ manualEntry: true, hasSlipImage: true })), "transfer");
 
+  // หมายเหตุ = ค่าปรับ ; ไม่มีค่าปรับ = ว่าง
+  const feeStore = { a: { roomNumber: "310", amount: 4272 }, b: { roomNumber: "103", amount: 4848 } };
+  assert.strictEqual(R.feeNoteFor({ roomNumber: "310", slipAmount: 4272, receivedAt: "2026-12-05T05:00:00Z" }, feeStore), "");
+  assert.strictEqual(R.feeNoteFor({ roomNumber: "310", slipAmount: 4272, receivedAt: "2026-12-15T05:00:00Z" }, feeStore), "ค่าปรับชำระล่าช้า 8 วัน × 100 = 800 บาท (ยังไม่ได้รับ)");
+  assert.strictEqual(R.feeNoteFor({ roomNumber: "310", slipAmount: 5072, receivedAt: "2026-12-15T05:00:00Z" }, feeStore), "ค่าปรับชำระล่าช้า 8 วัน × 100 = 800 บาท (รับแล้ว แยกจากใบเสร็จนี้)");
+  t = mk(pay({ roomNumber: "310, 103", slipAmount: 4272 + 4848, expectedAmount: 9120, receivedAt: "2026-12-15T05:00:00Z", date: null }), ok200({ ok: true, mode: "preview", results: [] }));
+  t.deps.loadRooms = async () => ({ ...feeStore, a: { ...feeStore.a, invoiceLink: "https://aprty.co/i/A" }, b: { ...feeStore.b, invoiceLink: "https://aprty.co/i/B" } });
+  await R.handleConfirmedPayment("1", t.deps);
+  const sent = t.state.calls[0].body.rooms;
+  assert.ok(sent[0].note.includes("800 บาท")); // ใส่ที่ห้องแรกเท่านั้น
+  assert.strictEqual(sent[1].note, "");
+
   // manual entry: ยอดตรงกับค่าเช่าห้อง -> ออก (ไม่มีรูป = cash)
   t = mk(pay({ manualEntry: true, slipAmount: 4272 }), ok200({ ok: true, mode: "preview", results: [{ roomNumber: "310", status: "would_create" }] }));
   await R.handleConfirmedPayment("1", t.deps);
