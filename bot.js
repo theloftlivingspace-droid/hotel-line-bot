@@ -477,13 +477,20 @@ async function runHotelJob() {
     const tomorrow = (() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); })();
     const rows = await fetchSheetData();
     const { checkIns, checkOuts, stayOvers } = filterByDate(rows, tomorrow);
+    const todayStr = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" }); // YYYY-MM-DD
+    // พรุ่งนี้ไม่มีเช็คอิน/เช็คเอาท์ → ไม่ส่งเข้ากลุ่มแม่บ้าน (ต่อพักห้องเดิมอย่างเดียวไม่ต้องแจ้ง เพราะไม่มีงานทำความสะอาดใหญ่)
+    // ยังบันทึก hotel_job_last_run เพื่อให้ GAS backstop ไม่ยิงซ้ำทุก 10 นาที
+    if (checkIns.length + checkOuts.length === 0) {
+      console.log("พรุ่งนี้ (" + tomorrow + ") ไม่มีเช็คอิน/เช็คเอาท์ — ข้ามการส่งสรุปแม่บ้าน");
+      await redisSet("hotel_job_last_run", todayStr);
+      return;
+    }
     const toItem = (r) => ({ room: r.room, name: r.guest, meta: guestsLine(r.guests), note: r.note });
     const out = FC.useCards()
       ? FC.buildMaidPlanFlex({ checkIns: checkIns.map(toItem), checkOuts: checkOuts.map(toItem), stayOvers: stayOvers.map(toItem), dateLabel: formatThaiDate(tomorrow) })
       : { type: "text", text: buildHotelMessage(checkIns, checkOuts, tomorrow, stayOvers) };
     await linePush(LINE_GROUP, [out]);
     console.log("ส่ง LINE สำเร็จ");
-    const todayStr = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" }); // YYYY-MM-DD
     await redisSet("hotel_job_last_run", todayStr);
   } catch (err) {
     console.error("Hotel job error: " + err.message);
