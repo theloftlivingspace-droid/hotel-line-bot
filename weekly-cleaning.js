@@ -138,16 +138,22 @@ function planDay(date, ctx) {
   return res;
 }
 
-// ── คำสั่งแอดมิน: /skip 204 [วันที่|off]   /linen 204 [วันที่|off] ──
+// ── คำสั่งแอดมิน: /skip 204 · /linen 204 · /extra 204 (ทำความสะอาดพิเศษตามคำขอ) [วันที่|off] ──
 // ค่าเริ่มต้นของวันที่ = พรุ่งนี้ (defaultDate) · "off" = ยกเลิกคำสั่งนั้น
 function parseWeeklyCommand(text, defaultDate) {
   const m = String(text || "").trim().toLowerCase()
-    .match(/^\/(skip|ข้าม|linen|ผ้า)\s+(?:ห้อง\s*)?(\d{3})(?:\s+(\d{4}-\d{2}-\d{2}))?(?:\s+(off|ยกเลิก))?$/);
+    .match(/^\/(skip|ข้าม|linen|ผ้า|extra|พิเศษ)\s+(?:ห้อง\s*)?(\d{3})(?:\s+(\d{4}-\d{2}-\d{2}))?(?:\s+(off|ยกเลิก))?$/);
   if (!m) return null;
-  return { kind: (m[1] === "skip" || m[1] === "ข้าม") ? "skip" : "linen", room: m[2], date: m[3] || defaultDate, off: !!m[4] };
+  const kind = (m[1] === "skip" || m[1] === "ข้าม") ? "skip" : (m[1] === "extra" || m[1] === "พิเศษ") ? "extra" : "linen";
+  return { kind, room: m[2], date: m[3] || defaultDate, off: !!m[4] };
+}
+
+function allRooms(cfg) {
+  return cfg.schedule.flatMap((x) => x.rooms.map((room) => ({ room, type: x.type }))).sort((a, b) => a.room.localeCompare(b.room));
 }
 
 module.exports = {
+  allRooms,
   DEFAULT_SCHEDULE, MAKEUP_DOW, getConfig, roomNum, scheduleFor, roomsOnDow,
   mergeContinuations, eligibleStays, skipReason, planDay, parseWeeklyCommand,
   addDays, diffDays, dowOf,

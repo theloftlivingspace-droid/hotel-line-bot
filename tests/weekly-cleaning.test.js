@@ -103,4 +103,9 @@ assert.strictEqual(WC.parseWeeklyCommand("/ข้าม ห้อง 204", "2026
 assert.strictEqual(WC.parseWeeklyCommand("/backup", "2026-12-20"), null);
 assert.strictEqual(WC.parseWeeklyCommand("204", "2026-12-20"), null);
 
+assert.deepStrictEqual(WC.parseWeeklyCommand("/extra 204", "2026-12-20"), { kind: "extra", room: "204", date: "2026-12-20", off: false });
+assert.deepStrictEqual(WC.parseWeeklyCommand("/พิเศษ 210 2026-12-30 off", "2026-12-20"), { kind: "extra", room: "210", date: "2026-12-30", off: true });
+assert.strictEqual(WC.allRooms(cfg).length, 10);
+assert.deepStrictEqual(WC.allRooms(cfg).map((r) => r.room).slice(0, 3), ["103", "108", "113"]);
+
 console.log("weekly-cleaning tests passed");
