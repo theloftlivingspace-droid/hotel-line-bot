@@ -1002,12 +1002,6 @@ async function handleUserMessage(event) {
     return;
   }
 
-  // ─── แอดมิน: ข้ามรอบ/เปลี่ยนผ้าของรอบทำความสะอาดรายสัปดาห์ (/skip 204, /linen 204) ───
-  if (userId === ADMIN_USER) {
-    const wk = await handleWeeklyCommand(text);
-    if (wk) { await lineReply(event.replyToken, [{ type: "text", text: wk }]); return; }
-  }
-
   // ─── แจ้งย้ายออก: อยู่ระหว่าง flow (เลือกห้อง → เลือกวัน → ยืนยัน) ─────
   if (["WAIT_MOVEOUT_ROOM", "WAIT_MOVEOUT_DATE", "WAIT_MOVEOUT_CONFIRM"].includes(user.state)) {
     const draft = user.moveoutDraft;
@@ -1730,6 +1724,9 @@ app.post("/webhook", (req, res) => {
             if (isUser && event.message.type === "text") {
               // ถ้าเป็นแอดมิน → จัดการ hotel เท่านั้น ไม่ส่งไป apartment
               if (ADMIN_USER && event.source.userId === ADMIN_USER) {
+                // คำสั่งรอบทำความสะอาดรายสัปดาห์ (/skip 204, /linen 204) — ต้องเช็กก่อน handleAdminReply เพราะแชตส่วนตัวของแอดมินไม่ผ่าน handleUserMessage
+                const wkPriv = await handleWeeklyCommand(event.message.text || "");
+                if (wkPriv) { await lineReply(event.replyToken, [{ type: "text", text: wkPriv }]); return; }
                 await handleAdminReply(event.message.text || "", event.source.userId);
                 return;
               }
