@@ -25,6 +25,7 @@ const fetch   = require("node-fetch");
 const cron    = require("node-cron");
 const { google } = require("googleapis");
 const { guestsLine, guestColIndexes, guestsFromRow, nameKey } = require("./guests");
+const WC = require("./weekly-cleaning");
 const DS = require("./daily-summary");
 const FC = require("./flex-cards"); // การ์ด navy/ทอง (BOT_CARD_FORMAT=text เพื่อกลับเป็นข้อความธรรมดา)
 const { AsyncLocalStorage } = require("async_hooks");
@@ -382,40 +383,52 @@ function normalizeDate(str) {
   }
   return str;
 }
+// แปลง 1 แถวของชีทเป็นรายการจอง (null = ข้ามแถวนี้) — ใช้ร่วมกันทั้งสรุปแม่บ้านและรอบทำความสะอาดรายสัปดาห์
+function parseSheetRow(row, guestIdx) {
+  if (!row || row.length < 4) return null;
+  const room = (row[0] || "").trim(), guest = (row[1] || "").trim();
+  const checkIn = normalizeDate(row[2] || ""), checkOut = normalizeDate(row[3] || "");
+  // รองรับ 2 โครงสร้าง:
+  // เก่า (6 cols): A=ห้อง B=แขก C=checkIn D=checkOut E=resId F=note
+  // ใหม่ (7 cols): A=ห้อง B=แขก C=checkIn D=checkOut E=channel F=resId G=note
+  let channel, resId, note;
+  if (/^(ABB|BKC|EXP|TRP|DBK|OTH)-/i.test(row[5])) {
+    // ใหม่ (7 cols): A=ห้อง B=แขก C=checkIn D=checkOut E=channel F=resId G=note
+    channel = (row[4] || "").trim();
+    resId   = (row[5] || "").trim();
+    note    = (row[6] || "").trim();
+  } else {
+    // เก่า (6 cols): A=ห้อง B=แขก C=checkIn D=checkOut E=resId F=note
+    channel = "";
+    resId   = (row[4] || "").trim();
+    note    = (row[5] || "").trim();
+  }
+  if (!room || !guest) return null;
+  // ห้อง 363 (Mycondo) ไม่ส่งเข้ากลุ่มแม่บ้าน
+  if (/\b363\b/.test(String(room))) return null;  // ห้อง 363 (Mycondo) ไม่ส่งแม่บ้าน
+  // ห้อง cancel/ยกเลิก ไม่ส่งเข้ากลุ่มแม่บ้าน
+  if (/cancel|ยกเลิก/i.test(room)) return null;
+  // แสดงทุกโน้ตจากชีทในรายงานประจำวัน (ทั้งโน้ตมัดจำที่ระบบสร้าง และโน้ตที่พิมพ์เองจาก admin dashboard)
+  const displayNote = note || "";
+  const guests = guestsFromRow(row, guestIdx); // null = ไม่มีข้อมูล → แสดง "ไม่ระบุ"
+  return { room, guest, checkIn, checkOut, channel, resId, note: displayNote, guests };
+}
+function parseStays(rows) {
+  const guestIdx = guestColIndexes(rows[0]);
+  const out = [];
+  for (let i = 1; i < rows.length; i++) { const r = parseSheetRow(rows[i], guestIdx); if (r) out.push(r); }
+  return out;
+}
 function filterByDate(rows, targetDate) {
   const checkIns = [];
   const checkOuts = [];
   const guestIdx = guestColIndexes(rows[0]); // คอลัมน์ Adults / Children / Guests (ตามชื่อหัวตาราง)
   for (let i = 1; i < rows.length; i++) {
-    const row = rows[i];
-    if (!row || row.length < 4) continue;
-    const room = (row[0] || "").trim(), guest = (row[1] || "").trim();
-    const checkIn = normalizeDate(row[2] || ""), checkOut = normalizeDate(row[3] || "");
-    // รองรับ 2 โครงสร้าง:
-    // เก่า (6 cols): A=ห้อง B=แขก C=checkIn D=checkOut E=resId F=note
-    // ใหม่ (7 cols): A=ห้อง B=แขก C=checkIn D=checkOut E=channel F=resId G=note
-    let channel, resId, note;
-    if (/^(ABB|BKC|EXP|TRP|DBK|OTH)-/i.test(row[5])) {
-      // ใหม่ (7 cols): A=ห้อง B=แขก C=checkIn D=checkOut E=channel F=resId G=note
-      channel = (row[4] || "").trim();
-      resId   = (row[5] || "").trim();
-      note    = (row[6] || "").trim();
-    } else {
-      // เก่า (6 cols): A=ห้อง B=แขก C=checkIn D=checkOut E=resId F=note
-      channel = "";
-      resId   = (row[4] || "").trim();
-      note    = (row[5] || "").trim();
-    }
-    if (!room || !guest) continue;
-    // ห้อง 363 (Mycondo) ไม่ส่งเข้ากลุ่มแม่บ้าน
-    if (/\b363\b/.test(String(room))) continue;  // ห้อง 363 (Mycondo) ไม่ส่งแม่บ้าน
-    // ห้อง cancel/ยกเลิก ไม่ส่งเข้ากลุ่มแม่บ้าน
-    if (/cancel|ยกเลิก/i.test(room)) continue;
-    // แสดงทุกโน้ตจากชีทในรายงานประจำวัน (ทั้งโน้ตมัดจำที่ระบบสร้าง และโน้ตที่พิมพ์เองจาก admin dashboard)
-    const displayNote = note || "";
-    const guests = guestsFromRow(row, guestIdx); // null = ไม่มีข้อมูล → แสดง "ไม่ระบุ"
-    if (checkIn === targetDate)  checkIns.push({ room, guest, note: displayNote, guests });
-    if (checkOut === targetDate) checkOuts.push({ room, guest, note: displayNote, guests });
+    const r = parseSheetRow(rows[i], guestIdx);
+    if (!r) continue;
+    const { room, guest, checkIn, checkOut, note, guests } = r;
+    if (checkIn === targetDate)  checkIns.push({ room, guest, note, guests });
+    if (checkOut === targetDate) checkOuts.push({ room, guest, note, guests });
   }
   // แขกเดิมต่อพักห้องเดิมแบบไม่มีวันเว้น (จองใหม่คนละใบ checkOut ของใบเก่า
   // ตรงกับ checkIn ของใบใหม่ พอดี) — ไม่ใช่ checkout+checkin จริง แขกไม่ได้ย้ายออก
@@ -445,8 +458,42 @@ function formatThaiDate(iso) {
 function guestNoteLine(r) {
   return "     " + guestsLine(r.guests) + (r.note ? "  📝 " + r.note : "") + "\n";
 }
-function buildHotelMessage(checkIns, checkOuts, targetDate, stayOvers) {
+// ── ทำความสะอาดประจำสัปดาห์ (ผู้เช่ารายเดือน) ──────────────────────
+// ใช้เฉพาะ booking ที่เช็คอินตั้งแต่ WEEKLY_CLEANING_FROM_CHECKIN และพัก ≥ 30 คืน · เปิดด้วย WEEKLY_CLEANING_ENABLED=true
+function weeklyReasonTh(r) {
+  return r === "guest_skip" ? "ผู้เข้าพักแจ้งข้ามรอบ" : r === "overflow" ? "เกินเพดาน 2 ห้อง/วัน → เลื่อนไปวันเสาร์" : r;
+}
+// อ่านคำขอข้าม/เปลี่ยนผ้า (เก็บใน Redis เป็นลิสต์ห้องต่อวัน) แล้วคำนวณแผนของวันนั้น
+async function loadWeeklyPlan(rows, date) {
+  const cfg = WC.getConfig();
+  const empty = { date, dow: WC.dowOf(date), cleans: [], skipped: [], overflow: [] };
+  if (!cfg.enabled) return empty;
+  const dates = [date];
+  if (WC.dowOf(date) === WC.MAKEUP_DOW) for (let i = 1; i <= 5; i++) dates.push(WC.addDays(date, -i));
+  const skipsByDate = {}, linenByDate = {};
+  for (const d of dates) {
+    skipsByDate[d] = (await redisGet("weekly_skip:" + d)) || [];
+    linenByDate[d] = (await redisGet("weekly_linen:" + d)) || [];
+  }
+  return WC.planDay(date, { stays: parseStays(rows), cfg, skipsByDate, linenByDate });
+}
+// คำสั่งแอดมิน: /skip 204 [วันที่|off] · /linen 204 [วันที่|off] — คืนข้อความตอบกลับ หรือ null ถ้าไม่ใช่คำสั่งนี้
+async function handleWeeklyCommand(text) {
+  const cmd = WC.parseWeeklyCommand(text, bangkokDate(1));
+  if (!cmd) return null;
+  const cfg = WC.getConfig();
+  if (!WC.scheduleFor(cmd.room, cfg)) return "❌ ไม่พบห้อง " + cmd.room + " ในตารางทำความสะอาดรายสัปดาห์";
+  const key = (cmd.kind === "skip" ? "weekly_skip:" : "weekly_linen:") + cmd.date;
+  const list = ((await redisGet(key)) || []).filter((x) => x !== cmd.room);
+  if (!cmd.off) list.push(cmd.room);
+  const ok = await redisSet(key, list);
+  if (!ok) return "⚠️ บันทึกไม่สำเร็จ (Redis) ลองใหม่อีกครั้ง";
+  const what = cmd.kind === "skip" ? "ข้ามรอบทำความสะอาด" : "เปลี่ยนผ้า (ชำระแล้ว)";
+  return (cmd.off ? "↩️ ยกเลิก" : "✅ บันทึก") + what + " ห้อง " + cmd.room + " วันที่ " + cmd.date;
+}
+function buildHotelMessage(checkIns, checkOuts, targetDate, stayOvers, weekly) {
   stayOvers = stayOvers || [];
+  weekly = weekly || { cleans: [], skipped: [] };
   const sep = "─────────────────────────";
   let msg = "\n🏨 รายการห้องพักวันพรุ่งนี้\n📅 " + formatThaiDate(targetDate) + "\n" + sep + "\n";
   if (checkIns.length > 0) {
@@ -460,6 +507,15 @@ function buildHotelMessage(checkIns, checkOuts, targetDate, stayOvers) {
   if (stayOvers.length > 0) {
     msg += "\n🔁 ต่อพักห้องเดิม (" + stayOvers.length + " ห้อง) — ไม่ต้องทำความสะอาดใหญ่\n";
     stayOvers.forEach(r => { msg += "  🏠 ห้อง " + r.room + "  —  " + r.guest + "\n" + guestNoteLine(r); });
+  }
+  if (weekly.cleans.length > 0) {
+    msg += "\n🧹 ทำความสะอาดประจำสัปดาห์ (" + weekly.cleans.length + " ห้อง) — บ่าย " + WC.getConfig().window + "\n";
+    weekly.cleans.forEach(r => { msg += "  🧺 ห้อง " + r.room + "  —  " + r.guest + (r.linen ? "  (เปลี่ยนผ้า)" : "") + "\n" + guestNoteLine(r); });
+    msg += "  ผ้าปู/ผ้าเช็ดตัว: เปลี่ยนเฉพาะห้องที่ระบุ \"เปลี่ยนผ้า\"\n";
+  }
+  if (weekly.skipped.length > 0) {
+    msg += "\n⏭ ข้ามรอบ — ไม่ต้องเข้าห้อง\n";
+    weekly.skipped.forEach(r => { msg += "  ⛔ ห้อง " + r.room + "  —  " + weeklyReasonTh(r.reason) + "\n"; });
   }
   msg += sep + "\n💌 ส่งอัตโนมัติโดยระบบโรงแรม";
   return msg;
@@ -478,17 +534,22 @@ async function runHotelJob() {
     const rows = await fetchSheetData();
     const { checkIns, checkOuts, stayOvers } = filterByDate(rows, tomorrow);
     const todayStr = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" }); // YYYY-MM-DD
-    // พรุ่งนี้ไม่มีเช็คอิน/เช็คเอาท์ → ไม่ส่งเข้ากลุ่มแม่บ้าน (ต่อพักห้องเดิมอย่างเดียวไม่ต้องแจ้ง เพราะไม่มีงานทำความสะอาดใหญ่)
+    // รอบทำความสะอาดประจำสัปดาห์ของผู้เช่ารายเดือน (ปิดอยู่ถ้าไม่ได้ตั้ง WEEKLY_CLEANING_ENABLED=true)
+    let weekly = { cleans: [], skipped: [] };
+    try { weekly = await loadWeeklyPlan(rows, tomorrow); } catch (e) { console.error("คำนวณรอบทำความสะอาดรายสัปดาห์ล้มเหลว (ส่งสรุปปกติต่อ): " + e.message); }
+    // พรุ่งนี้ไม่มีเช็คอิน/เช็คเอาท์/รอบทำความสะอาดรายสัปดาห์ → ไม่ส่งเข้ากลุ่มแม่บ้าน (ต่อพักห้องเดิมอย่างเดียวไม่ต้องแจ้ง เพราะไม่มีงานทำความสะอาดใหญ่)
     // ยังบันทึก hotel_job_last_run เพื่อให้ GAS backstop ไม่ยิงซ้ำทุก 10 นาที
-    if (checkIns.length + checkOuts.length === 0) {
-      console.log("พรุ่งนี้ (" + tomorrow + ") ไม่มีเช็คอิน/เช็คเอาท์ — ข้ามการส่งสรุปแม่บ้าน");
+    if (checkIns.length + checkOuts.length + weekly.cleans.length === 0) {
+      console.log("พรุ่งนี้ (" + tomorrow + ") ไม่มีเช็คอิน/เช็คเอาท์/รอบทำความสะอาดรายสัปดาห์ — ข้ามการส่งสรุปแม่บ้าน");
       await redisSet("hotel_job_last_run", todayStr);
       return;
     }
     const toItem = (r) => ({ room: r.room, name: r.guest, meta: guestsLine(r.guests), note: r.note });
+    const toWeeklyItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: [guestsLine(r.guests), r.linen ? "🧺 เปลี่ยนผ้า" : ""].filter(Boolean).join("  ·  "), note: r.note });
+    const toSkipItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: weeklyReasonTh(r.reason) });
     const out = FC.useCards()
-      ? FC.buildMaidPlanFlex({ checkIns: checkIns.map(toItem), checkOuts: checkOuts.map(toItem), stayOvers: stayOvers.map(toItem), dateLabel: formatThaiDate(tomorrow) })
-      : { type: "text", text: buildHotelMessage(checkIns, checkOuts, tomorrow, stayOvers) };
+      ? FC.buildMaidPlanFlex({ checkIns: checkIns.map(toItem), checkOuts: checkOuts.map(toItem), stayOvers: stayOvers.map(toItem), weeklyCleans: weekly.cleans.map(toWeeklyItem), weeklySkipped: weekly.skipped.filter((r) => r.reason === "guest_skip" || r.reason === "overflow").map(toSkipItem), weeklyWindow: WC.getConfig().window, dateLabel: formatThaiDate(tomorrow) })
+      : { type: "text", text: buildHotelMessage(checkIns, checkOuts, tomorrow, stayOvers, { cleans: weekly.cleans, skipped: weekly.skipped.filter((r) => r.reason === "guest_skip" || r.reason === "overflow") }) };
     await linePush(LINE_GROUP, [out]);
     console.log("ส่ง LINE สำเร็จ");
     await redisSet("hotel_job_last_run", todayStr);
@@ -939,6 +1000,12 @@ async function handleUserMessage(event) {
       ]}
     }]);
     return;
+  }
+
+  // ─── แอดมิน: ข้ามรอบ/เปลี่ยนผ้าของรอบทำความสะอาดรายสัปดาห์ (/skip 204, /linen 204) ───
+  if (userId === ADMIN_USER) {
+    const wk = await handleWeeklyCommand(text);
+    if (wk) { await lineReply(event.replyToken, [{ type: "text", text: wk }]); return; }
   }
 
   // ─── แจ้งย้ายออก: อยู่ระหว่าง flow (เลือกห้อง → เลือกวัน → ยืนยัน) ─────
@@ -1551,12 +1618,24 @@ app.post("/webhook-backup", (req, res) => {
               const flag = await redisGet("use_backup_oa");
               const using = flag === "1" ? "🔁 OA สำรอง" : "✅ OA หลัก";
               await bReply(`📡 ใช้งานอยู่: ${using}`);
+            } else {
+              const wkB = await handleWeeklyCommand(event.message.text || "");
+              if (wkB) await bReply(wkB);
             }
             return;
           }
 
           // admin ทักส่วนตัวผ่าน OA สำรอง (เช่น ระบุเลขห้อง/ยกเลิกการจอง)
           if (event.type === "message" && isUser && event.message.type === "text" && (uid === ADMIN_USER || uid === ADMIN_USER_2)) {
+            const wkP = await handleWeeklyCommand(event.message.text || "");
+            if (wkP) {
+              await fetch("https://api.line.me/v2/bot/message/reply", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${LINE_TOKEN_BACKUP}` },
+                body: JSON.stringify({ replyToken: event.replyToken, messages: [{ type: "text", text: wkP }] }),
+              });
+              return;
+            }
             await handleAdminReply(event.message.text || "", uid);
             return;
           }
@@ -1640,6 +1719,9 @@ app.post("/webhook", (req, res) => {
                 await lineReply(event.replyToken, [{ type: "text", text: `📡 ใช้งานอยู่: ${using}` }]);
                 return;
               }
+              // admin ข้ามรอบ/เปลี่ยนผ้าของรอบทำความสะอาดรายสัปดาห์ในกลุ่ม
+              const wkMain = await handleWeeklyCommand(event.message.text || "");
+              if (wkMain) { await lineReply(event.replyToken, [{ type: "text", text: wkMain }]); return; }
               // admin reply เลขห้องในกลุ่ม
               await handleAdminReply(event.message.text || "", uid);
               return;
