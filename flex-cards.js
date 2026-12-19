@@ -71,15 +71,23 @@ function fxBubble({ title, sub, rows, blocks, callouts, altText, dashboardUrl, f
 
 // ── 19:00 สรุปห้องพักวันพรุ่งนี้ (ส่งกลุ่มแม่บ้าน) ──
 // รายการ item = { room, name, meta, note }
-function buildMaidPlanFlex({ checkIns, checkOuts, stayOvers, dateLabel }) {
+function buildMaidPlanFlex({ checkIns, checkOuts, stayOvers, weeklyCleans, weeklySkipped, weeklyWindow, dateLabel }) {
   stayOvers = stayOvers || [];
+  weeklyCleans = weeklyCleans || [];
+  weeklySkipped = weeklySkipped || [];
   const rows = [fxRow("เช็คอิน", checkIns.length + " ห้อง"), fxRow("เช็คเอาท์", checkOuts.length + " ห้อง")];
   if (stayOvers.length) rows.push(fxRow("ต่อพักห้องเดิม", stayOvers.length + " ห้อง"));
+  if (weeklyCleans.length) rows.push(fxRow("ทำความสะอาดประจำสัปดาห์", weeklyCleans.length + " ห้อง"));
   const blocks = [];
   if (checkIns.length) blocks.push(fxGroup("🔑 เช็คอิน (" + checkIns.length + " ห้อง)", checkIns));
   if (checkOuts.length) blocks.push(fxGroup("🧹 เช็คเอาท์ (" + checkOuts.length + " ห้อง)", checkOuts));
   if (stayOvers.length) blocks.push(fxGroup("🔁 ต่อพักห้องเดิม — ไม่ต้องทำความสะอาดใหญ่", stayOvers));
-  const alt = "รายการห้องพักวันพรุ่งนี้: เช็คอิน " + checkIns.length + " ห้อง, เช็คเอาท์ " + checkOuts.length + " ห้อง" + (stayOvers.length ? ", ต่อพัก " + stayOvers.length + " ห้อง" : "");
+  if (weeklyCleans.length) {
+    blocks.push(fxGroup("🧺 ประจำสัปดาห์ บ่าย " + (weeklyWindow || "13:00–17:00") + " (" + weeklyCleans.length + " ห้อง)", weeklyCleans));
+    blocks.push(fxCallout("ผ้าปู / ผ้าเช็ดตัว", "เปลี่ยนเฉพาะห้องที่มีป้าย 🧺 เปลี่ยนผ้า — ห้องอื่นทำความสะอาดอย่างเดียว", C.amberBg, C.amberTx));
+  }
+  if (weeklySkipped.length) blocks.push(fxGroup("⏭ ข้ามรอบ — ไม่ต้องเข้าห้อง", weeklySkipped));
+  const alt = "รายการห้องพักวันพรุ่งนี้: เช็คอิน " + checkIns.length + " ห้อง, เช็คเอาท์ " + checkOuts.length + " ห้อง" + (stayOvers.length ? ", ต่อพัก " + stayOvers.length + " ห้อง" : "") + (weeklyCleans.length ? ", ทำความสะอาดประจำสัปดาห์ " + weeklyCleans.length + " ห้อง" : "");
   return fxBubble({ title: "🏨 รายการห้องพักวันพรุ่งนี้", sub: dateLabel, rows, blocks, altText: alt, footerNote: "ส่งอัตโนมัติโดยระบบโรงแรม" });
 }
 
