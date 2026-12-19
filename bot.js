@@ -464,10 +464,10 @@ function weeklyReasonTh(r) {
   return r === "guest_skip" ? "ผู้เข้าพักแจ้งข้ามรอบ" : r === "overflow" ? "เกินเพดาน 2 ห้อง/วัน → เลื่อนไปวันเสาร์" : r;
 }
 // อ่านคำขอข้าม/เปลี่ยนผ้า (เก็บใน Redis เป็นลิสต์ห้องต่อวัน) แล้วคำนวณแผนของวันนั้น
-async function loadWeeklyPlan(rows, date) {
+async function loadWeeklyPlan(rows, date, opts) {
   const cfg = WC.getConfig();
   const empty = { date, dow: WC.dowOf(date), cleans: [], skipped: [], overflow: [] };
-  if (!cfg.enabled) return empty;
+  if (!cfg.enabled && !(opts && opts.ignoreEnabled)) return empty;
   const dates = [date];
   if (WC.dowOf(date) === WC.MAKEUP_DOW) for (let i = 1; i <= 5; i++) dates.push(WC.addDays(date, -i));
   const skipsByDate = {}, linenByDate = {};
@@ -477,17 +477,25 @@ async function loadWeeklyPlan(rows, date) {
   }
   return WC.planDay(date, { stays: parseStays(rows), cfg, skipsByDate, linenByDate });
 }
+// บันทึก/ยกเลิกคำขอ "ข้ามรอบ" (skip) หรือ "เปลี่ยนผ้า" (linen) ของห้องในวันหนึ่ง — ใช้ร่วมกันทั้งคำสั่ง LINE และ API ของแดชบอร์ด
+async function setWeeklyFlag(kind, room, date, on) {
+  const cfg = WC.getConfig();
+  const r = WC.roomNum(room);
+  if (kind !== "skip" && kind !== "linen") return { ok: false, error: "bad_kind" };
+  if (!WC.scheduleFor(r, cfg)) return { ok: false, error: "unknown_room" };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ""))) return { ok: false, error: "bad_date" };
+  const key = (kind === "skip" ? "weekly_skip:" : "weekly_linen:") + date;
+  const list = ((await redisGet(key)) || []).filter((x) => x !== r);
+  if (on) list.push(r);
+  const ok = await redisSet(key, list);
+  return ok ? { ok: true } : { ok: false, error: "redis_failed" };
+}
 // คำสั่งแอดมิน: /skip 204 [วันที่|off] · /linen 204 [วันที่|off] — คืนข้อความตอบกลับ หรือ null ถ้าไม่ใช่คำสั่งนี้
 async function handleWeeklyCommand(text) {
   const cmd = WC.parseWeeklyCommand(text, bangkokDate(1));
   if (!cmd) return null;
-  const cfg = WC.getConfig();
-  if (!WC.scheduleFor(cmd.room, cfg)) return "❌ ไม่พบห้อง " + cmd.room + " ในตารางทำความสะอาดรายสัปดาห์";
-  const key = (cmd.kind === "skip" ? "weekly_skip:" : "weekly_linen:") + cmd.date;
-  const list = ((await redisGet(key)) || []).filter((x) => x !== cmd.room);
-  if (!cmd.off) list.push(cmd.room);
-  const ok = await redisSet(key, list);
-  if (!ok) return "⚠️ บันทึกไม่สำเร็จ (Redis) ลองใหม่อีกครั้ง";
+  const res = await setWeeklyFlag(cmd.kind, cmd.room, cmd.date, !cmd.off);
+  if (!res.ok) return res.error === "unknown_room" ? "❌ ไม่พบห้อง " + cmd.room + " ในตารางทำความสะอาดรายสัปดาห์" : "⚠️ บันทึกไม่สำเร็จ (Redis) ลองใหม่อีกครั้ง";
   const what = cmd.kind === "skip" ? "ข้ามรอบทำความสะอาด" : "เปลี่ยนผ้า (ชำระแล้ว)";
   return (cmd.off ? "↩️ ยกเลิก" : "✅ บันทึก") + what + " ห้อง " + cmd.room + " วันที่ " + cmd.date;
 }
@@ -2328,6 +2336,31 @@ app.get("/api/daily-summary/history", adminAuth, async (req, res) => {
 app.post("/api/anomalies/run", adminAuth, async (req, res) => {
   try { res.json({ ok: true, enabled: ANOMALY_ALERTS_ENABLED, ...(await runAnomalyCheck({ dryRun: (req.body || {}).dryRun !== false })) }); }
   catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// ── ทำความสะอาดรายสัปดาห์: API สำหรับแดชบอร์ด (ดูแผนหลายวัน + กดข้ามรอบ/เปลี่ยนผ้า) ──
+// GET /api/weekly-cleaning/plan?from=YYYY-MM-DD&days=7   PUT /api/weekly-cleaning/flag {kind:'skip'|'linen', room, date, on}
+app.get("/api/weekly-cleaning/plan", adminAuth, async (req, res) => {
+  try {
+    const cfg = WC.getConfig();
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || "")) ? String(req.query.from) : bangkokDate(0);
+    const n = Math.min(Math.max(parseInt(req.query.days, 10) || 7, 1), 14);
+    const rows = await fetchSheetData();
+    const slim = (r) => ({ room: r.room, type: r.type, guest: r.guest, guests: guestsLine(r.guests), checkIn: r.checkIn, checkOut: r.checkOut, linen: !!r.linen, reason: r.reason || null });
+    const days = [];
+    for (let i = 0; i < n; i++) {
+      const date = WC.addDays(from, i);
+      const p = await loadWeeklyPlan(rows, date, { ignoreEnabled: true });
+      days.push({ date, dow: p.dow, cleans: p.cleans.map(slim), skipped: p.skipped.filter((x) => x.reason === "guest_skip" || x.reason === "overflow").map(slim) });
+    }
+    res.json({ ok: true, enabled: cfg.enabled, window: cfg.window, fromCheckIn: cfg.fromCheckIn, minNights: cfg.minNights, maxPerDay: cfg.maxPerDay, days });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+app.put("/api/weekly-cleaning/flag", adminAuth, async (req, res) => {
+  const b = req.body || {};
+  try {
+    const r = await setWeeklyFlag(b.kind, b.room, b.date, b.on !== false);
+    res.status(r.ok ? 200 : 400).json(r);
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 app.post("/api/daily-summary/run", adminAuth, async (req, res) => {
   const body = req.body || {};
