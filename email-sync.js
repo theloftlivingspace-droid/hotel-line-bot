@@ -533,6 +533,8 @@ function isoDate(str) {
 // ─────────────────────────────────────────────
 const MYCONDO_LISTING_IDS = new Set(["18163498", "17444947"]);
 
+const { parseAirbnbStayDates } = require("./airbnb-dates.js");
+
 function parseAirbnbDirectEmail(email) {
   const subject = email.subject || "";
 
@@ -593,8 +595,14 @@ function parseAirbnbDirectEmail(email) {
   htmlBody.replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\b/gi,
     (_, m, d) => htmlBodyDates.push(m + " " + d));
 
+  // 1) ตัวอ่านหลัก: บล็อก "Check-in / Checkout" (มีปี/ตรวจวันในสัปดาห์/บังคับ out > in)
   let checkIn, checkOut;
-  if (htmlDates.length >= 2) {
+  const stay = parseAirbnbStayDates(textBody) || parseAirbnbStayDates(htmlBody);
+  if (stay) {
+    checkIn  = stay.checkIn;
+    checkOut = stay.checkOut;
+  } else if (htmlDates.length >= 2) {
+    // 2) รูปแบบเก่า (legacy fallback)
     checkIn  = isoDate(htmlDates[0]);
     checkOut = isoDate(htmlDates[1]);
   } else if (dateLineMatch) {
@@ -603,21 +611,20 @@ function parseAirbnbDirectEmail(email) {
   } else if (inMatchFb && outMatchFb) {
     checkIn  = isoDate(inMatchFb[1]);
     checkOut = isoDate(outMatchFb[1]);
-  } else if (htmlBodyDates.length >= 2) {
-    checkIn  = isoDate(htmlBodyDates[0]);
-    checkOut = isoDate(htmlBodyDates[1]);
-  } else if (subjectInMatch) {
-    // มีแค่ checkin จาก subject — ดึง checkout จาก htmlBody วันแรกที่ต่างจาก checkin
-    checkIn = isoDate(subjectInMatch[1]);
-    const ci = checkIn;
-    const coCandidate = htmlBodyDates.find(d => isoDate(d) && isoDate(d) !== ci);
-    checkOut = coCandidate ? isoDate(coCandidate) : null;
   } else {
+    // ไม่ใช้ htmlBodyDates/subject เดาอีกต่อไป: เคยหยิบ "arrives Feb 3" ซ้ำเป็น check-out
     checkIn  = null;
     checkOut = null;
   }
 
-  checkOut = fixYearRollover(checkIn, checkOut);
+  if (!stay) checkOut = fixYearRollover(checkIn, checkOut);
+
+  // กันวันผิด: ต้องเข้าพักอย่างน้อย 1 คืน
+  if (checkIn && checkOut && checkOut <= checkIn) {
+    console.log("❌ parseAirbnbDirect: checkOut <= checkIn (" + checkIn + " -> " + checkOut + ") — ไม่ส่งการ์ด");
+    checkIn = null;
+    checkOut = null;
+  }
 
   if (!guest || !checkIn || !checkOut) {
     console.log("❌ parseAirbnbDirect FAIL: listing=" + listingId + " guest=" + guest + " in=" + checkIn + " out=" + checkOut);
