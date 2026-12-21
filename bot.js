@@ -457,7 +457,8 @@ function formatThaiDate(iso) {
 }
 // บรรทัดย่อยใต้แต่ละห้องในสรุปแม่บ้าน: จำนวนแขก (ผู้ใหญ่/เด็ก) + note มัดจำ (ถ้ามี)
 function guestNoteLine(r) {
-  return "     " + guestsLine(r.guests) + (r.note ? "  📝 " + r.note : "") + "\n";
+  // ไม่แนบโน้ตแขก (📝) ในสรุป 19:00 — โน้ตที่แอดมินเพิ่มในแดชบอร์ดไม่ส่งเข้ากลุ่มแม่บ้าน
+  return "     " + guestsLine(r.guests) + "\n";
 }
 // ── ทำความสะอาดประจำสัปดาห์ (ผู้เช่ารายเดือน) ──────────────────────
 // ใช้เฉพาะ booking ที่เช็คอินตั้งแต่ WEEKLY_CLEANING_FROM_CHECKIN และพัก ≥ 30 คืน · เปิดด้วย WEEKLY_CLEANING_ENABLED=true
@@ -547,11 +548,11 @@ function buildHotelMessage(checkIns, checkOuts, targetDate, stayOvers, weekly) {
   let msg = "\n🏨 รายการห้องพักวันพรุ่งนี้\n📅 " + formatThaiDate(targetDate) + "\n" + sep + "\n";
   if (checkIns.length > 0) {
     msg += "\n✅ เช็คอิน (" + checkIns.length + " ห้อง)\n";
-    checkIns.forEach(r => { msg += "  🔑 ห้อง " + r.room + "  —  " + r.guest + "\n" + guestNoteLine(r); });
+    checkIns.forEach(r => { msg += "  🔑 ห้อง " + r.room + "  —  " + r.guest + (r.meter ? "  🔌 จดมิเตอร์ + ถ่ายรูป" : "") + "\n" + guestNoteLine(r); });
   } else { msg += "\n✅ เช็คอิน : ไม่มี\n"; }
   if (checkOuts.length > 0) {
     msg += "\n🚪 เช็คเอาท์ (" + checkOuts.length + " ห้อง)\n";
-    checkOuts.forEach(r => { msg += "  🧹 ห้อง " + r.room + "  —  " + r.guest + "\n" + guestNoteLine(r); });
+    checkOuts.forEach(r => { msg += "  🧹 ห้อง " + r.room + "  —  " + r.guest + (r.meter ? "  🔌 จดมิเตอร์ + ถ่ายรูป" : "") + "\n" + guestNoteLine(r); });
   } else { msg += "\n🚪 เช็คเอาท์ : ไม่มี\n"; }
   if (stayOvers.length > 0) {
     msg += "\n🔁 ต่อพักห้องเดิม (" + stayOvers.length + " ห้อง) — ไม่ต้องทำความสะอาดใหญ่\n";
@@ -599,6 +600,13 @@ async function runHotelJob() {
     try {
       if (WC.getConfig().enabled) { const ms = await loadMeterStays(rows, tomorrow); meterTasks = MR.tasksForDate(ms.stays, tomorrow, ms.readingsByKey).filter((t) => !t.done); }
     } catch (e) { console.error("คำนวณงานจดมิเตอร์ล้มเหลว (ส่งสรุปปกติต่อ): " + e.message); }
+    // งานจดมิเตอร์ของเช็คอิน/เช็คเอาท์ → แนบในบรรทัดห้องนั้นเลย (ไม่แยกหมวด) ; เหลือเฉพาะงานสิ้นเดือนที่ไม่มีแถวเช็คอิน/เอาท์ให้แนบ
+    meterTasks = meterTasks.filter((t) => {
+      const list = t.type === "checkin" ? checkIns : t.type === "checkout" ? checkOuts : null;
+      const row = list && list.find((r) => WC.roomNum(r.room) === WC.roomNum(t.room));
+      if (row) { row.meter = true; return false; }
+      return true;
+    });
     weekly.meter = meterTasks;
     // พรุ่งนี้ไม่มีเช็คอิน/เช็คเอาท์/รอบทำความสะอาดรายสัปดาห์ → ไม่ส่งเข้ากลุ่มแม่บ้าน (ต่อพักห้องเดิมอย่างเดียวไม่ต้องแจ้ง เพราะไม่มีงานทำความสะอาดใหญ่)
     // ยังบันทึก hotel_job_last_run เพื่อให้ GAS backstop ไม่ยิงซ้ำทุก 10 นาที
@@ -607,8 +615,8 @@ async function runHotelJob() {
       await redisSet("hotel_job_last_run", todayStr);
       return;
     }
-    const toItem = (r) => ({ room: r.room, name: r.guest, meta: guestsLine(r.guests), note: r.note });
-    const toWeeklyItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: [guestsLine(r.guests), r.linen ? "🧺 เปลี่ยนผ้า" : ""].filter(Boolean).join("  ·  "), note: r.note });
+    const toItem = (r) => ({ room: r.room, name: r.guest, meta: [guestsLine(r.guests), r.meter ? "🔌 จดมิเตอร์ + ถ่ายรูป" : ""].filter(Boolean).join("  ·  ") });
+    const toWeeklyItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: [guestsLine(r.guests), r.linen ? "🧺 เปลี่ยนผ้า" : ""].filter(Boolean).join("  ·  ") });
     const toExtraItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: ["ทำความสะอาดพิเศษ", r.linen ? "🧺 เปลี่ยนผ้า" : ""].filter(Boolean).join("  ·  ") });
     const toMeterItem = (t) => ({ room: t.room, name: t.guest, meta: meterTaskTh(t.type) });
     const toSkipItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: weeklyReasonTh(r.reason) });
