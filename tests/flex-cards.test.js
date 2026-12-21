@@ -69,7 +69,7 @@ console.log("flex-cards tests OK");
   });
   const j = txt(withTask);
   assertM.ok(j.includes("🔌 จดเลขมิเตอร์ไฟตอนเช็คอิน"), "task line shown");
-  assertM.ok(j.includes('"จดมิเตอร์ไฟ"') && j.includes("1 ห้อง"), "summary row counts meter rooms");
+  assertM.ok(!j.includes('"จดมิเตอร์ไฟ"'), "no separate meter summary row");
   assertM.ok(j.includes("dashboard › เมนู แม่บ้าน › แท็บ ค่าไฟ"), "tells where to record");
   assertM.ok(withTask.altText.includes("จดมิเตอร์ 1 ห้อง"));
   const none = txt(FCm.buildMaidPlanFlex({ checkIns: [{ room: "205", name: "A", meta: "" }], checkOuts: [], stayOvers: [], dateLabel: "x" }));

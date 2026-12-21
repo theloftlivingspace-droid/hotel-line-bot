@@ -84,7 +84,6 @@ function buildMaidPlanFlex({ checkIns, checkOuts, stayOvers, weeklyCleans, weekl
   if (weeklyCleans.length) rows.push(fxRow("ทำความสะอาดประจำสัปดาห์", weeklyCleans.length + " ห้อง"));
   if (weeklyExtras.length) rows.push(fxRow("งานพิเศษตามคำขอ", weeklyExtras.length + " ห้อง"));
   const meterCount = [...checkIns, ...checkOuts, ...stayOvers].filter((i) => i.task).length + meterTasks.length;
-  if (meterCount) rows.push(fxRow("จดมิเตอร์ไฟ", meterCount + " ห้อง"));
   const blocks = [];
   if (checkIns.length) blocks.push(fxGroup("🔑 เช็คอิน (" + checkIns.length + " ห้อง)", checkIns));
   if (checkOuts.length) blocks.push(fxGroup("🧹 เช็คเอาท์ (" + checkOuts.length + " ห้อง)", checkOuts));
