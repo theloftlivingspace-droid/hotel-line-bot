@@ -15,7 +15,8 @@
     "test:rent-termination": "node tests/rent-termination.test.js",
     "test:slip-ai": "node tests/slip-ai.test.js",
     "test:rent-receipt": "node tests/rent-receipt.test.js",
-    "test:weekly-cleaning": "node tests/weekly-cleaning.test.js"
+    "test:weekly-cleaning": "node tests/weekly-cleaning.test.js",
+    "test:meter-readings": "node tests/meter-readings.test.js"
   },
   "dependencies": {
     "axios":         "^1.7.2",

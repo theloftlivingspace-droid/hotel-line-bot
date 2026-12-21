@@ -26,6 +26,7 @@ const cron    = require("node-cron");
 const { google } = require("googleapis");
 const { guestsLine, guestColIndexes, guestsFromRow, nameKey } = require("./guests");
 const WC = require("./weekly-cleaning");
+const MR = require("./meter-readings");
 const DS = require("./daily-summary");
 const FC = require("./flex-cards"); // การ์ด navy/ทอง (BOT_CARD_FORMAT=text เพื่อกลับเป็นข้อความธรรมดา)
 const { AsyncLocalStorage } = require("async_hooks");
@@ -486,6 +487,37 @@ async function loadWeeklyPlan(rows, date, opts) {
   });
   return plan;
 }
+// ── ค่าไฟรายเดือน (ผู้เช่ารายเดือน) ───────────────────────────────────────
+// เก็บเลขมิเตอร์ใน Redis ต่อ stay (key meter:<ห้อง>:<วันเช็คอิน>) · ไม่ลงบิลรายแขกใน Apartmentery — คำนวณยอดแล้วให้แอดมินส่งคำขอใน Resolution Center เอง
+function meterTaskTh(type) {
+  return type === "checkin" ? "จดมิเตอร์ตอนเช็คอิน + ถ่ายรูป" : type === "checkout" ? "จดมิเตอร์ตอนเช็คเอาท์ + ถ่ายรูป" : "จดมิเตอร์สิ้นเดือน + ถ่ายรูป";
+}
+// stay ที่เข้าเกณฑ์ (เช็คอิน >= WEEKLY_CLEANING_FROM_CHECKIN, ≥ 30 คืน, ห้องอยู่ในตาราง) ที่ยังอยู่ในช่วงเกี่ยวข้อง (ออกไม่เกิน 60 วัน, เข้าไม่เกิน 45 วันข้างหน้า)
+async function loadMeterStays(rows, today) {
+  const cfg = WC.getConfig();
+  const stays = WC.eligibleStays(parseStays(rows), cfg)
+    .filter((st) => WC.scheduleFor(st.room, cfg) && st.checkOut >= WC.addDays(today, -60) && st.checkIn <= WC.addDays(today, 45));
+  const readingsByKey = {};
+  for (const st of stays) readingsByKey[st.room + "|" + st.checkIn] = (await redisGet("meter:" + st.room + ":" + st.checkIn)) || [];
+  return { stays, readingsByKey };
+}
+// op: add {type,date,value} · remove {type,date} · billed {type,date,billed}
+async function applyMeterOp(rows, b) {
+  const { stays } = await loadMeterStays(rows, bangkokDate(0));
+  const room = WC.roomNum(b.room);
+  const st = stays.find((x) => x.room === room && x.checkIn === String(b.checkIn || ""));
+  if (!st) return { ok: false, error: "stay_not_found" };
+  const key = "meter:" + room + ":" + st.checkIn;
+  const cur = (await redisGet(key)) || [];
+  let r;
+  if (b.op === "add") r = MR.addReading(cur, { type: String(b.type || ""), date: String(b.date || ""), value: Number(b.value) });
+  else if (b.op === "remove") r = { ok: true, readings: MR.removeReading(cur, String(b.date || ""), String(b.type || "")) };
+  else if (b.op === "billed") r = MR.setBilled(cur, String(b.date || ""), String(b.type || ""), b.billed !== false);
+  else return { ok: false, error: "bad_op" };
+  if (!r.ok) return r;
+  return (await redisSet(key, r.readings)) ? { ok: true } : { ok: false, error: "redis_failed" };
+}
+
 // บันทึก/ยกเลิกคำขอ "ข้ามรอบ" (skip) หรือ "เปลี่ยนผ้า" (linen) ของห้องในวันหนึ่ง — ใช้ร่วมกันทั้งคำสั่ง LINE และ API ของแดชบอร์ด
 async function setWeeklyFlag(kind, room, date, on) {
   const cfg = WC.getConfig();
@@ -530,6 +562,10 @@ function buildHotelMessage(checkIns, checkOuts, targetDate, stayOvers, weekly) {
     weekly.cleans.forEach(r => { msg += "  🧺 ห้อง " + r.room + "  —  " + r.guest + (r.linen ? "  (เปลี่ยนผ้า)" : "") + "\n" + guestNoteLine(r); });
     msg += "  ผ้าปู/ผ้าเช็ดตัว: เปลี่ยนเฉพาะห้องที่ระบุ \"เปลี่ยนผ้า\"\n";
   }
+  if ((weekly.meter || []).length > 0) {
+    msg += "\n🔌 จดมิเตอร์ไฟ (" + weekly.meter.length + " ห้อง)\n";
+    weekly.meter.forEach(r => { msg += "  🔌 ห้อง " + r.room + "  —  " + meterTaskTh(r.type) + "\n"; });
+  }
   if ((weekly.extras || []).length > 0) {
     msg += "\n🧽 งานพิเศษตามคำขอ (" + weekly.extras.length + " ห้อง)\n";
     weekly.extras.forEach(r => { msg += "  🧽 ห้อง " + r.room + "  —  " + r.guest + (r.linen ? "  (เปลี่ยนผ้า)" : "") + "\n"; });
@@ -558,9 +594,15 @@ async function runHotelJob() {
     // รอบทำความสะอาดประจำสัปดาห์ของผู้เช่ารายเดือน (ปิดอยู่ถ้าไม่ได้ตั้ง WEEKLY_CLEANING_ENABLED=true)
     let weekly = { cleans: [], skipped: [], extras: [] };
     try { weekly = await loadWeeklyPlan(rows, tomorrow); } catch (e) { console.error("คำนวณรอบทำความสะอาดรายสัปดาห์ล้มเหลว (ส่งสรุปปกติต่อ): " + e.message); }
+    // งานจดมิเตอร์ไฟของพรุ่งนี้ (เช็คอิน / สิ้นเดือน / เช็คเอาท์) — เฉพาะเมื่อเปิดฟีเจอร์ และยังไม่ได้จดเลข
+    let meterTasks = [];
+    try {
+      if (WC.getConfig().enabled) { const ms = await loadMeterStays(rows, tomorrow); meterTasks = MR.tasksForDate(ms.stays, tomorrow, ms.readingsByKey).filter((t) => !t.done); }
+    } catch (e) { console.error("คำนวณงานจดมิเตอร์ล้มเหลว (ส่งสรุปปกติต่อ): " + e.message); }
+    weekly.meter = meterTasks;
     // พรุ่งนี้ไม่มีเช็คอิน/เช็คเอาท์/รอบทำความสะอาดรายสัปดาห์ → ไม่ส่งเข้ากลุ่มแม่บ้าน (ต่อพักห้องเดิมอย่างเดียวไม่ต้องแจ้ง เพราะไม่มีงานทำความสะอาดใหญ่)
     // ยังบันทึก hotel_job_last_run เพื่อให้ GAS backstop ไม่ยิงซ้ำทุก 10 นาที
-    if (checkIns.length + checkOuts.length + weekly.cleans.length + weekly.extras.length === 0) {
+    if (checkIns.length + checkOuts.length + weekly.cleans.length + weekly.extras.length + meterTasks.length === 0) {
       console.log("พรุ่งนี้ (" + tomorrow + ") ไม่มีเช็คอิน/เช็คเอาท์/รอบทำความสะอาดรายสัปดาห์ — ข้ามการส่งสรุปแม่บ้าน");
       await redisSet("hotel_job_last_run", todayStr);
       return;
@@ -568,10 +610,11 @@ async function runHotelJob() {
     const toItem = (r) => ({ room: r.room, name: r.guest, meta: guestsLine(r.guests), note: r.note });
     const toWeeklyItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: [guestsLine(r.guests), r.linen ? "🧺 เปลี่ยนผ้า" : ""].filter(Boolean).join("  ·  "), note: r.note });
     const toExtraItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: ["ทำความสะอาดพิเศษ", r.linen ? "🧺 เปลี่ยนผ้า" : ""].filter(Boolean).join("  ·  ") });
+    const toMeterItem = (t) => ({ room: t.room, name: t.guest, meta: meterTaskTh(t.type) });
     const toSkipItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: weeklyReasonTh(r.reason) });
     const out = FC.useCards()
-      ? FC.buildMaidPlanFlex({ checkIns: checkIns.map(toItem), checkOuts: checkOuts.map(toItem), stayOvers: stayOvers.map(toItem), weeklyCleans: weekly.cleans.map(toWeeklyItem), weeklyExtras: weekly.extras.map(toExtraItem), weeklySkipped: weekly.skipped.filter((r) => r.reason === "guest_skip" || r.reason === "overflow").map(toSkipItem), weeklyWindow: WC.getConfig().window, dateLabel: formatThaiDate(tomorrow) })
-      : { type: "text", text: buildHotelMessage(checkIns, checkOuts, tomorrow, stayOvers, { cleans: weekly.cleans, extras: weekly.extras, skipped: weekly.skipped.filter((r) => r.reason === "guest_skip" || r.reason === "overflow") }) };
+      ? FC.buildMaidPlanFlex({ checkIns: checkIns.map(toItem), checkOuts: checkOuts.map(toItem), stayOvers: stayOvers.map(toItem), weeklyCleans: weekly.cleans.map(toWeeklyItem), weeklyExtras: weekly.extras.map(toExtraItem), meterTasks: meterTasks.map(toMeterItem), weeklySkipped: weekly.skipped.filter((r) => r.reason === "guest_skip" || r.reason === "overflow").map(toSkipItem), weeklyWindow: WC.getConfig().window, dateLabel: formatThaiDate(tomorrow) })
+      : { type: "text", text: buildHotelMessage(checkIns, checkOuts, tomorrow, stayOvers, { cleans: weekly.cleans, extras: weekly.extras, meter: meterTasks, skipped: weekly.skipped.filter((r) => r.reason === "guest_skip" || r.reason === "overflow") }) };
     await linePush(LINE_GROUP, [out]);
     console.log("ส่ง LINE สำเร็จ");
     await redisSet("hotel_job_last_run", todayStr);
@@ -2373,6 +2416,32 @@ app.put("/api/weekly-cleaning/flag", adminAuth, async (req, res) => {
   const b = req.body || {};
   try {
     const r = await setWeeklyFlag(b.kind, b.room, b.date, b.on !== false);
+    res.status(r.ok ? 200 : 400).json(r);
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// ── ค่าไฟรายเดือน: API สำหรับแดชบอร์ด ──
+// GET /api/meter/stays   PUT /api/meter/reading {op:'add'|'remove'|'billed', room, checkIn, type:'checkin'|'month'|'checkout', date, value, billed}
+app.get("/api/meter/stays", adminAuth, async (req, res) => {
+  try {
+    const rate = MR.rate(), today = bangkokDate(0);
+    const rows = await fetchSheetData();
+    const { stays, readingsByKey } = await loadMeterStays(rows, today);
+    const out = stays.map((st) => {
+      const rs = MR.normalizeReadings(readingsByKey[st.room + "|" + st.checkIn]);
+      const sc = WC.scheduleFor(st.room, WC.getConfig());
+      return {
+        room: st.room, type: sc ? sc.type : "", guest: st.guest, guests: guestsLine(st.guests), checkIn: st.checkIn, checkOut: st.checkOut,
+        readings: rs, segments: MR.segments(rs, rate).map((g) => ({ ...g, text: MR.requestText(st.room, g, rate) })),
+        today: MR.tasksForDate([st], today, readingsByKey).map((t) => ({ type: t.type, done: t.done })),
+      };
+    }).sort((a, b) => a.room.localeCompare(b.room));
+    res.json({ ok: true, rate, today, stays: out });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+app.put("/api/meter/reading", adminAuth, async (req, res) => {
+  try {
+    const rows = await fetchSheetData();
+    const r = await applyMeterOp(rows, req.body || {});
     res.status(r.ok ? 200 : 400).json(r);
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
