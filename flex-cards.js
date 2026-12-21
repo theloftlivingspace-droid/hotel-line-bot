@@ -34,13 +34,15 @@ const fxSection = (label) => ({
   contents: [fx(label, { weight: "bold", size: "sm", color: "#9A7420" }), { type: "separator", color: "#E9E1CC" }],
 });
 // รายการห้อง: ป้ายเลขห้อง navy/ทองด้านซ้าย + ชื่อแขก / จำนวนแขก / โน้ต
-function fxRoomItem({ room, name, meta, note }) {
+function fxRoomItem({ room, name, meta, note, task }) {
   // room อาจเป็น "204 Allure" → ป้ายแสดงเฉพาะเลขห้อง ส่วนชื่อห้องไปอยู่บรรทัดย่อยใต้ชื่อแขก (กันป้ายถูกตัดเป็น "20…")
   const parts = String(room == null ? "" : room).trim().split(/\s+/);
   const num = parts[0] || "-", kind = parts.slice(1).join(" ");
   const sub = [kind, meta].filter(Boolean).join("  ·  ");
   const right = [fx(name, { weight: "bold" })];
   if (sub) right.push(fx(sub, { size: "xs", color: C.mute }));
+  // งานที่ต้องทำกับห้องนี้ (เช่น จดมิเตอร์) — บรรทัดเด่นของตัวเอง ไม่ปนกับบรรทัดย่อยสีเทา
+  if (task) right.push(fx("🔌 " + task, { size: "sm", weight: "bold", color: C.amberTx }));
   if (note) right.push(fx("📝 " + clip(String(note).replace(/\s+/g, " "), 120), { size: "xs", color: C.amberTx }));
   return {
     type: "box", layout: "horizontal", spacing: "md", backgroundColor: C.cream, cornerRadius: "md", paddingAll: "8px", alignItems: "center",
@@ -81,7 +83,8 @@ function buildMaidPlanFlex({ checkIns, checkOuts, stayOvers, weeklyCleans, weekl
   if (stayOvers.length) rows.push(fxRow("ต่อพักห้องเดิม", stayOvers.length + " ห้อง"));
   if (weeklyCleans.length) rows.push(fxRow("ทำความสะอาดประจำสัปดาห์", weeklyCleans.length + " ห้อง"));
   if (weeklyExtras.length) rows.push(fxRow("งานพิเศษตามคำขอ", weeklyExtras.length + " ห้อง"));
-  if (meterTasks.length) rows.push(fxRow("จดมิเตอร์ไฟ", meterTasks.length + " ห้อง"));
+  const meterCount = [...checkIns, ...checkOuts, ...stayOvers].filter((i) => i.task).length + meterTasks.length;
+  if (meterCount) rows.push(fxRow("จดมิเตอร์ไฟ", meterCount + " ห้อง"));
   const blocks = [];
   if (checkIns.length) blocks.push(fxGroup("🔑 เช็คอิน (" + checkIns.length + " ห้อง)", checkIns));
   if (checkOuts.length) blocks.push(fxGroup("🧹 เช็คเอาท์ (" + checkOuts.length + " ห้อง)", checkOuts));
@@ -92,8 +95,9 @@ function buildMaidPlanFlex({ checkIns, checkOuts, stayOvers, weeklyCleans, weekl
   }
   if (meterTasks.length) blocks.push(fxGroup("🔌 จดมิเตอร์ไฟ (" + meterTasks.length + " ห้อง)", meterTasks));
   if (weeklyExtras.length) blocks.push(fxGroup("🧽 งานพิเศษตามคำขอ (" + weeklyExtras.length + " ห้อง)", weeklyExtras));
+  if (meterCount) blocks.push(fxCallout("🔌 งานจดมิเตอร์ไฟ", "บันทึกเลขที่ dashboard › เมนู แม่บ้าน › แท็บ ค่าไฟ (ถ่ายรูปมิเตอร์เก็บไว้ด้วย)", C.amberBg, C.amberTx));
   if (weeklySkipped.length) blocks.push(fxGroup("⏭ ข้ามรอบ — ไม่ต้องเข้าห้อง", weeklySkipped));
-  const alt = "รายการห้องพักวันพรุ่งนี้: เช็คอิน " + checkIns.length + " ห้อง, เช็คเอาท์ " + checkOuts.length + " ห้อง" + (stayOvers.length ? ", ต่อพัก " + stayOvers.length + " ห้อง" : "") + (weeklyCleans.length ? ", ทำความสะอาดประจำสัปดาห์ " + weeklyCleans.length + " ห้อง" : "") + (weeklyExtras.length ? ", งานพิเศษ " + weeklyExtras.length + " ห้อง" : "") + (meterTasks.length ? ", จดมิเตอร์ " + meterTasks.length + " ห้อง" : "");
+  const alt = "รายการห้องพักวันพรุ่งนี้: เช็คอิน " + checkIns.length + " ห้อง, เช็คเอาท์ " + checkOuts.length + " ห้อง" + (stayOvers.length ? ", ต่อพัก " + stayOvers.length + " ห้อง" : "") + (weeklyCleans.length ? ", ทำความสะอาดประจำสัปดาห์ " + weeklyCleans.length + " ห้อง" : "") + (weeklyExtras.length ? ", งานพิเศษ " + weeklyExtras.length + " ห้อง" : "") + (meterCount ? ", จดมิเตอร์ " + meterCount + " ห้อง" : "");
   return fxBubble({ title: "🏨 รายการห้องพักวันพรุ่งนี้", sub: dateLabel, rows, blocks, altText: alt, footerNote: "ส่งอัตโนมัติโดยระบบโรงแรม" });
 }
 
