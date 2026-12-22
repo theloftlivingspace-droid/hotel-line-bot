@@ -57,3 +57,24 @@ assert.strictEqual(FC.fxBubble({ title: "t", sub: "s", rows: [FC.fx("a")], dashb
 process.env.BOT_CARD_FORMAT = "text"; assert.strictEqual(FC.useCards(), false);
 delete process.env.BOT_CARD_FORMAT; assert.strictEqual(FC.useCards(), true);
 console.log("flex-cards tests OK");
+
+// ── งานจดมิเตอร์ในการ์ดแม่บ้าน: บรรทัดงานแยก + แถวสรุป + คำอธิบายที่บันทึกเลข ──
+{
+  const assertM = require("assert");
+  const FCm = require("../flex-cards.js");
+  const txt = (o) => JSON.stringify(o);
+  const withTask = FCm.buildMaidPlanFlex({
+    checkIns: [{ room: "205 Allure", name: "Ivan", meta: "👤 1 ท่าน", task: "จดเลขมิเตอร์ไฟตอนเช็คอิน (ก่อนแขกเข้าห้อง) + ถ่ายรูป" }],
+    checkOuts: [{ room: "214 Legacy", name: "Bob", meta: "👤 2 ท่าน" }], stayOvers: [], dateLabel: "x",
+  });
+  const j = txt(withTask);
+  assertM.ok(j.includes("🔌 จดเลขมิเตอร์ไฟตอนเช็คอิน"), "task line shown");
+  assertM.ok(!j.includes('"จดมิเตอร์ไฟ"'), "no separate meter summary row");
+  assertM.ok(j.includes("dashboard › เมนู แม่บ้าน › แท็บ ค่าไฟ"), "tells where to record");
+  assertM.ok(withTask.altText.includes("จดมิเตอร์ 1 ห้อง"));
+  const none = txt(FCm.buildMaidPlanFlex({ checkIns: [{ room: "205", name: "A", meta: "" }], checkOuts: [], stayOvers: [], dateLabel: "x" }));
+  assertM.ok(!none.includes("จดมิเตอร์") && !none.includes("🔌"), "no meter text when no task");
+  const monthEnd = txt(FCm.buildMaidPlanFlex({ checkIns: [], checkOuts: [], stayOvers: [], meterTasks: [{ room: "204 Elegance", name: "B", task: "จดเลขมิเตอร์ไฟสิ้นเดือน + ถ่ายรูป" }], dateLabel: "x" }));
+  assertM.ok(monthEnd.includes("🔌 งานจดมิเตอร์ไฟ") && monthEnd.includes("🔌 จดเลขมิเตอร์ไฟสิ้นเดือน"));
+  console.log("flex-cards meter-task tests OK");
+}

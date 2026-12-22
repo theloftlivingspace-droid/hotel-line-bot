@@ -491,7 +491,9 @@ async function loadWeeklyPlan(rows, date, opts) {
 // ── ค่าไฟรายเดือน (ผู้เช่ารายเดือน) ───────────────────────────────────────
 // เก็บเลขมิเตอร์ใน Redis ต่อ stay (key meter:<ห้อง>:<วันเช็คอิน>) · ไม่ลงบิลรายแขกใน Apartmentery — คำนวณยอดแล้วให้แอดมินส่งคำขอใน Resolution Center เอง
 function meterTaskTh(type) {
-  return type === "checkin" ? "จดมิเตอร์ตอนเช็คอิน + ถ่ายรูป" : type === "checkout" ? "จดมิเตอร์ตอนเช็คเอาท์ + ถ่ายรูป" : "จดมิเตอร์สิ้นเดือน + ถ่ายรูป";
+  return type === "checkin" ? "จดเลขมิเตอร์ไฟตอนเช็คอิน (ก่อนแขกเข้าห้อง) + ถ่ายรูป"
+    : type === "checkout" ? "จดเลขมิเตอร์ไฟตอนเช็คเอาท์ (หลังแขกออก) + ถ่ายรูป"
+    : "จดเลขมิเตอร์ไฟสิ้นเดือน + ถ่ายรูป";
 }
 // stay ที่เข้าเกณฑ์ (เช็คอิน >= WEEKLY_CLEANING_FROM_CHECKIN, ≥ 30 คืน, ห้องอยู่ในตาราง) ที่ยังอยู่ในช่วงเกี่ยวข้อง (ออกไม่เกิน 60 วัน, เข้าไม่เกิน 45 วันข้างหน้า)
 async function loadMeterStays(rows, today) {
@@ -548,11 +550,11 @@ function buildHotelMessage(checkIns, checkOuts, targetDate, stayOvers, weekly) {
   let msg = "\n🏨 รายการห้องพักวันพรุ่งนี้\n📅 " + formatThaiDate(targetDate) + "\n" + sep + "\n";
   if (checkIns.length > 0) {
     msg += "\n✅ เช็คอิน (" + checkIns.length + " ห้อง)\n";
-    checkIns.forEach(r => { msg += "  🔑 ห้อง " + r.room + "  —  " + r.guest + (r.meter ? "  🔌 จดมิเตอร์ + ถ่ายรูป" : "") + "\n" + guestNoteLine(r); });
+    checkIns.forEach(r => { msg += "  🔑 ห้อง " + r.room + "  —  " + r.guest + "\n" + (r.meter ? "     🔌 " + meterTaskTh("checkin") + "\n" : "") + guestNoteLine(r); });
   } else { msg += "\n✅ เช็คอิน : ไม่มี\n"; }
   if (checkOuts.length > 0) {
     msg += "\n🚪 เช็คเอาท์ (" + checkOuts.length + " ห้อง)\n";
-    checkOuts.forEach(r => { msg += "  🧹 ห้อง " + r.room + "  —  " + r.guest + (r.meter ? "  🔌 จดมิเตอร์ + ถ่ายรูป" : "") + "\n" + guestNoteLine(r); });
+    checkOuts.forEach(r => { msg += "  🧹 ห้อง " + r.room + "  —  " + r.guest + "\n" + (r.meter ? "     🔌 " + meterTaskTh("checkout") + "\n" : "") + guestNoteLine(r); });
   } else { msg += "\n🚪 เช็คเอาท์ : ไม่มี\n"; }
   if (stayOvers.length > 0) {
     msg += "\n🔁 ต่อพักห้องเดิม (" + stayOvers.length + " ห้อง) — ไม่ต้องทำความสะอาดใหญ่\n";
@@ -566,6 +568,7 @@ function buildHotelMessage(checkIns, checkOuts, targetDate, stayOvers, weekly) {
   if ((weekly.meter || []).length > 0) {
     msg += "\n🔌 จดมิเตอร์ไฟ (" + weekly.meter.length + " ห้อง)\n";
     weekly.meter.forEach(r => { msg += "  🔌 ห้อง " + r.room + "  —  " + meterTaskTh(r.type) + "\n"; });
+    msg += "  บันทึกเลขที่ dashboard › แม่บ้าน › ค่าไฟ\n";
   }
   if ((weekly.extras || []).length > 0) {
     msg += "\n🧽 งานพิเศษตามคำขอ (" + weekly.extras.length + " ห้อง)\n";
@@ -615,13 +618,15 @@ async function runHotelJob() {
       await redisSet("hotel_job_last_run", todayStr);
       return;
     }
-    const toItem = (r) => ({ room: r.room, name: r.guest, meta: [guestsLine(r.guests), r.meter ? "🔌 จดมิเตอร์ + ถ่ายรูป" : ""].filter(Boolean).join("  ·  ") });
+    const toItem = (r) => ({ room: r.room, name: r.guest, meta: guestsLine(r.guests) });
+    // งานจดมิเตอร์ของห้องเช็คอิน/เช็คเอาท์ → บรรทัดงานเด่นใต้ชื่อแขก (ไม่ปนในบรรทัดย่อย)
+    const toStayItem = (type) => (r) => ({ ...toItem(r), task: r.meter ? meterTaskTh(type) : "" });
     const toWeeklyItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: [guestsLine(r.guests), r.linen ? "🧺 เปลี่ยนผ้า" : ""].filter(Boolean).join("  ·  ") });
     const toExtraItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: ["ทำความสะอาดพิเศษ", r.linen ? "🧺 เปลี่ยนผ้า" : ""].filter(Boolean).join("  ·  ") });
-    const toMeterItem = (t) => ({ room: t.room, name: t.guest, meta: meterTaskTh(t.type) });
+    const toMeterItem = (t) => ({ room: t.room, name: t.guest, task: meterTaskTh(t.type) });
     const toSkipItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: weeklyReasonTh(r.reason) });
     const out = FC.useCards()
-      ? FC.buildMaidPlanFlex({ checkIns: checkIns.map(toItem), checkOuts: checkOuts.map(toItem), stayOvers: stayOvers.map(toItem), weeklyCleans: weekly.cleans.map(toWeeklyItem), weeklyExtras: weekly.extras.map(toExtraItem), meterTasks: meterTasks.map(toMeterItem), weeklySkipped: weekly.skipped.filter((r) => r.reason === "guest_skip" || r.reason === "overflow").map(toSkipItem), weeklyWindow: WC.getConfig().window, dateLabel: formatThaiDate(tomorrow) })
+      ? FC.buildMaidPlanFlex({ checkIns: checkIns.map(toStayItem("checkin")), checkOuts: checkOuts.map(toStayItem("checkout")), stayOvers: stayOvers.map(toItem), weeklyCleans: weekly.cleans.map(toWeeklyItem), weeklyExtras: weekly.extras.map(toExtraItem), meterTasks: meterTasks.map(toMeterItem), weeklySkipped: weekly.skipped.filter((r) => r.reason === "guest_skip" || r.reason === "overflow").map(toSkipItem), weeklyWindow: WC.getConfig().window, dateLabel: formatThaiDate(tomorrow) })
       : { type: "text", text: buildHotelMessage(checkIns, checkOuts, tomorrow, stayOvers, { cleans: weekly.cleans, extras: weekly.extras, meter: meterTasks, skipped: weekly.skipped.filter((r) => r.reason === "guest_skip" || r.reason === "overflow") }) };
     await linePush(LINE_GROUP, [out]);
     console.log("ส่ง LINE สำเร็จ");
