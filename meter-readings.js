@@ -20,7 +20,7 @@ const round2 = (n) => Math.round(n * 100) / 100;
 function normalizeReadings(list) {
   return (Array.isArray(list) ? list : [])
     .filter((r) => r && TYPES.includes(r.type) && ISO.test(r.date) && Number.isInteger(r.value) && r.value >= 0)
-    .map((r) => ({ type: r.type, date: r.date, value: r.value, billed: !!r.billed }))
+    .map((r) => ({ type: r.type, date: r.date, value: r.value, billed: !!r.billed, ...(r.photo ? { photo: true } : {}) }))
     .sort((a, b) => a.date.localeCompare(b.date) || TYPES.indexOf(a.type) - TYPES.indexOf(b.type));
 }
 
@@ -40,7 +40,9 @@ function addReading(list, rec) {
   if (!ISO.test(String(rec.date || ""))) return { ok: false, error: "bad_date" };
   if (!Number.isInteger(rec.value) || rec.value < 0 || rec.value > 9999999) return { ok: false, error: "bad_value" };
   const rest = normalizeReadings(list).filter((r) => !(r.date === rec.date && r.type === rec.type));
-  const next = normalizeReadings(rest.concat([{ type: rec.type, date: rec.date, value: rec.value, billed: false }]));
+  // แก้เลขของรายการเดิม → รูปมิเตอร์ที่แนบไว้ยังอยู่
+  const hadPhoto = normalizeReadings(list).some((r) => r.date === rec.date && r.type === rec.type && r.photo);
+  const next = normalizeReadings(rest.concat([{ type: rec.type, date: rec.date, value: rec.value, billed: false, photo: hadPhoto }]));
   for (let i = 1; i < next.length; i++) if (next[i].value < next[i - 1].value) return { ok: false, error: "lower_than_previous", at: next[i].date };
   return { ok: true, readings: next };
 }
@@ -52,6 +54,18 @@ function setBilled(list, date, type, billed) {
   const out = normalizeReadings(list).map((r) => { if (r.date === date && r.type === type) { hit = true; return { ...r, billed: !!billed }; } return r; });
   return hit ? { ok: true, readings: out } : { ok: false, error: "not_found" };
 }
+
+function setPhoto(list, date, type) {
+  let hit = false;
+  const out = normalizeReadings(list).map((r) => { if (r.date === date && r.type === type) { hit = true; return { ...r, photo: true }; } return r; });
+  return hit ? { ok: true, readings: out } : { ok: false, error: "not_found" };
+}
+// รูปมิเตอร์: รับเฉพาะ JPEG แบบ base64 (แดชบอร์ดย่อรูปก่อนส่ง) ขนาดไม่เกิน ~600KB เพราะเก็บใน Redis
+const PHOTO_MAX_CHARS = 800000;
+function validPhoto(b64) {
+  return typeof b64 === "string" && b64.startsWith("/9j/") && b64.length <= PHOTO_MAX_CHARS && /^[A-Za-z0-9+/]+={0,2}$/.test(b64);
+}
+const photoKey = (room, checkIn, type, date) => "meter_img:" + [room, checkIn, type, date].join(":");
 
 // ข้อความไว้คัดลอกไปส่งคำขอใน Resolution Center (ภาษาอังกฤษ เห็นโดยแขก)
 function requestText(room, seg, ratePerUnit) {
@@ -73,4 +87,4 @@ function tasksForDate(stays, date, readingsByKey) {
   return out.sort((a, b) => a.room.localeCompare(b.room));
 }
 
-module.exports = { TYPES, rate, normalizeReadings, segments, addReading, removeReading, setBilled, requestText, tasksForDate, lastDayOfMonth, addDays };
+module.exports = { TYPES, rate, normalizeReadings, segments, addReading, removeReading, setBilled, setPhoto, validPhoto, photoKey, requestText, tasksForDate, lastDayOfMonth, addDays };

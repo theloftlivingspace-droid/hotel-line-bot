@@ -254,6 +254,20 @@ async function redisSet(key, value) {
   } catch (e) { console.error("Redis SET error:", e.message); return false; }
 }
 
+// ค่าใหญ่ (รูป) ส่งผ่าน pipeline แบบ POST — ใส่ใน URL ของ redisSet ไม่ได้
+async function redisSetEx(key, value, seconds) {
+  if (!REDIS_URL) return false;
+  try {
+    const res = await fetch(`${REDIS_URL}/pipeline`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${REDIS_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify([["SET", key, value, "EX", seconds]]),
+    });
+    const data = await res.json();
+    return Array.isArray(data) && data[0]?.result === "OK";
+  } catch (e) { console.error("Redis SETEX error:", e.message); return false; }
+}
+
 async function redisDel(key) {
   if (!REDIS_URL) return false;
   try {
@@ -515,7 +529,14 @@ async function applyMeterOp(rows, b) {
   const key = "meter:" + room + ":" + st.checkIn;
   const cur = (await redisGet(key)) || [];
   let r;
-  if (b.op === "add") r = MR.addReading(cur, { type: String(b.type || ""), date: String(b.date || ""), value: Number(b.value) });
+  if (b.op === "remove") await redisDel(MR.photoKey(room, st.checkIn, String(b.type || ""), String(b.date || "")));
+  if (b.op === "photo") {
+    if (!MR.validPhoto(b.image)) return { ok: false, error: "bad_image" };
+    r = MR.setPhoto(cur, String(b.date || ""), String(b.type || ""));
+    // เก็บรูป 1 ปี (ไว้เป็นหลักฐานหากแขกโต้แย้งยอด)
+    if (r.ok && !(await redisSetEx(MR.photoKey(room, st.checkIn, String(b.type), String(b.date)), b.image, 31536000))) return { ok: false, error: "redis_failed" };
+  }
+  else if (b.op === "add") r = MR.addReading(cur, { type: String(b.type || ""), date: String(b.date || ""), value: Number(b.value) });
   else if (b.op === "remove") r = { ok: true, readings: MR.removeReading(cur, String(b.date || ""), String(b.type || "")) };
   else if (b.op === "billed") r = MR.setBilled(cur, String(b.date || ""), String(b.type || ""), b.billed !== false);
   else return { ok: false, error: "bad_op" };
@@ -2451,6 +2472,17 @@ app.get("/api/meter/stays", adminAuth, async (req, res) => {
       };
     }).sort((a, b) => a.room.localeCompare(b.room));
     res.json({ ok: true, rate, today, stays: out });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// รูปมิเตอร์: GET ?room&checkIn&type&date → { ok, image(base64 JPEG) }
+app.get("/api/meter/photo", adminAuth, async (req, res) => {
+  const q = req.query;
+  try {
+    const key = MR.photoKey(String(q.room || ""), String(q.checkIn || ""), String(q.type || ""), String(q.date || ""));
+    const r = await fetch(`${REDIS_URL}/get/${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${REDIS_TOKEN}` } });
+    const data = await r.json();
+    if (!data.result) return res.status(404).json({ ok: false, error: "photo_not_found" });
+    res.json({ ok: true, image: data.result });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 app.put("/api/meter/reading", adminAuth, async (req, res) => {
