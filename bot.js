@@ -2446,7 +2446,19 @@ app.get("/api/weekly-cleaning/plan", adminAuth, async (req, res) => {
       const p = await loadWeeklyPlan(rows, date, { ignoreEnabled: true });
       days.push({ date, dow: p.dow, cleans: p.cleans.map(slim), extras: (p.extras || []).map(slim), skipped: p.skipped.filter((x) => x.reason === "guest_skip" || x.reason === "overflow").map(slim) });
     }
-    res.json({ ok: true, enabled: cfg.enabled, window: cfg.window, fromCheckIn: cfg.fromCheckIn, minNights: cfg.minNights, maxPerDay: cfg.maxPerDay, rooms: WC.allRooms(cfg), days });
+    // ห้องที่มีผู้เข้าพักในช่วงที่ดู (ทุกห้องในตารางที่มี booking ซ้อนช่วง — รวม booking เดิม/เพิ่งเข้าพักที่ยังไม่มีรอบประจำสัปดาห์) ให้แดชบอร์ดมีปุ่มรายห้อง
+    const winEnd = WC.addDays(from, n - 1), byRoom = new Map();
+    for (const st of parseStays(rows)) {
+      const r = WC.roomNum(st.room);
+      if (!WC.scheduleFor(r, cfg) || !(st.checkIn <= winEnd && st.checkOut >= from)) continue;
+      const cur = byRoom.get(r), covers = st.checkIn <= from && from < st.checkOut;
+      if (!cur || (covers && !(cur.checkIn <= from && from < cur.checkOut)) || (!covers && !(cur.checkIn <= from && from < cur.checkOut) && st.checkIn < cur.checkIn)) byRoom.set(r, st);
+    }
+    const occupied = [...byRoom.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([room, st]) => ({
+      room, type: (WC.scheduleFor(room, cfg) || {}).type || "", guest: st.guest, guests: guestsLine(st.guests), checkIn: st.checkIn, checkOut: st.checkOut,
+      monthly: st.checkIn >= cfg.fromCheckIn && WC.diffDays(st.checkIn, st.checkOut) >= cfg.minNights,
+    }));
+    res.json({ ok: true, enabled: cfg.enabled, window: cfg.window, fromCheckIn: cfg.fromCheckIn, minNights: cfg.minNights, maxPerDay: cfg.maxPerDay, rooms: WC.allRooms(cfg), occupied, days });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 app.put("/api/weekly-cleaning/flag", adminAuth, async (req, res) => {
