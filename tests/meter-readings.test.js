@@ -52,4 +52,15 @@ assert.strictEqual(MR.tasksForDate([{ room: "204", guest: "B", checkIn: "2026-12
 assert.strictEqual(MR.lastDayOfMonth("2028-02-10"), "2028-02-29");
 assert.strictEqual(MR.lastDayOfMonth("2026-12-05"), "2026-12-31");
 
+// ── รูปมิเตอร์ ──
+let p = MR.addReading([], { type: "checkin", date: "2026-12-22", value: 5578 }).readings;
+p = MR.setPhoto(p, "2026-12-22", "checkin").readings;
+assert.strictEqual(p[0].photo, true);
+assert.strictEqual(MR.addReading(p, { type: "checkin", date: "2026-12-22", value: 5579 }).readings[0].photo, true); // แก้เลขแล้วรูปยังอยู่
+assert.strictEqual(MR.setBilled(p, "2026-12-22", "checkin", true).readings[0].photo, true);
+assert.strictEqual(MR.setPhoto(p, "2026-12-23", "checkin").ok, false);
+assert.strictEqual(MR.validPhoto("/9j/4AAQSkZJRg=="), true);
+assert.strictEqual(MR.validPhoto("iVBORw0KGgo="), false);
+assert.strictEqual(MR.validPhoto("/9j/" + "A".repeat(900000)), false);
+
 console.log("meter-readings tests passed");
