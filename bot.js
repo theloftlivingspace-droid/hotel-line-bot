@@ -27,6 +27,7 @@ const { google } = require("googleapis");
 const { guestsLine, guestColIndexes, guestsFromRow, nameKey } = require("./guests");
 const WC = require("./weekly-cleaning");
 const MR = require("./meter-readings");
+const { readMeter } = require("./meter-ai");
 const DS = require("./daily-summary");
 const FC = require("./flex-cards"); // การ์ด navy/ทอง (BOT_CARD_FORMAT=text เพื่อกลับเป็นข้อความธรรมดา)
 const { AsyncLocalStorage } = require("async_hooks");
@@ -2473,6 +2474,11 @@ app.get("/api/meter/stays", adminAuth, async (req, res) => {
     }).sort((a, b) => a.room.localeCompare(b.room));
     res.json({ ok: true, rate, today, stays: out });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// AI อ่านเลขจากรูป (ไม่บันทึกอะไร) — แดชบอร์ดเอาไปเติมช่องกรอกให้คนตรวจ
+app.post("/api/meter/read", adminAuth, async (req, res) => {
+  if (!MR.validPhoto(req.body?.image)) return res.status(400).json({ ok: false, error: "bad_image" });
+  res.json({ ok: true, ...(await readMeter(req.body.image)) });
 });
 // รูปมิเตอร์: GET ?room&checkIn&type&date → { ok, image(base64 JPEG) }
 app.get("/api/meter/photo", adminAuth, async (req, res) => {
