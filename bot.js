@@ -504,7 +504,7 @@ async function loadMeterStays(rows, today) {
   for (const st of stays) readingsByKey[st.room + "|" + st.checkIn] = (await redisGet("meter:" + st.room + ":" + st.checkIn)) || [];
   return { stays, readingsByKey };
 }
-// op: add {type,date,value} · remove {type,date} · billed {type,date,billed}
+// op: add {type,date,value} · remove {type,date} · billed {type,date,billed} · photo {type,date,photo = Drive fileId, ว่าง = ลบรูป}
 async function applyMeterOp(rows, b) {
   const { stays } = await loadMeterStays(rows, bangkokDate(0));
   const room = WC.roomNum(b.room);
@@ -516,6 +516,7 @@ async function applyMeterOp(rows, b) {
   if (b.op === "add") r = MR.addReading(cur, { type: String(b.type || ""), date: String(b.date || ""), value: Number(b.value) });
   else if (b.op === "remove") r = { ok: true, readings: MR.removeReading(cur, String(b.date || ""), String(b.type || "")) };
   else if (b.op === "billed") r = MR.setBilled(cur, String(b.date || ""), String(b.type || ""), b.billed !== false);
+  else if (b.op === "photo") r = MR.setPhoto(cur, String(b.date || ""), String(b.type || ""), b.photo);
   else return { ok: false, error: "bad_op" };
   if (!r.ok) return r;
   return (await redisSet(key, r.readings)) ? { ok: true } : { ok: false, error: "redis_failed" };
@@ -2433,7 +2434,7 @@ app.put("/api/weekly-cleaning/flag", adminAuth, async (req, res) => {
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 // ── ค่าไฟรายเดือน: API สำหรับแดชบอร์ด ──
-// GET /api/meter/stays   PUT /api/meter/reading {op:'add'|'remove'|'billed', room, checkIn, type:'checkin'|'month'|'checkout', date, value, billed}
+// GET /api/meter/stays   PUT /api/meter/reading {op:'add'|'remove'|'billed'|'photo', room, checkIn, type:'checkin'|'month'|'checkout', date, value, billed, photo}
 app.get("/api/meter/stays", adminAuth, async (req, res) => {
   try {
     const rate = MR.rate(), today = bangkokDate(0);
@@ -2443,7 +2444,7 @@ app.get("/api/meter/stays", adminAuth, async (req, res) => {
       const rs = MR.normalizeReadings(readingsByKey[st.room + "|" + st.checkIn]);
       const sc = WC.scheduleFor(st.room, WC.getConfig());
       return {
-        room: st.room, type: sc ? sc.type : "", guest: st.guest, guests: guestsLine(st.guests), checkIn: st.checkIn, checkOut: st.checkOut,
+        room: st.room, type: sc ? sc.type : "", guest: st.guest, guests: guestsLine(st.guests), checkIn: st.checkIn, checkOut: st.checkOut, resId: st.resId || "",
         readings: rs, segments: MR.segments(rs, rate).map((g) => ({ ...g, text: MR.requestText(st.room, g, rate) })),
         today: MR.tasksForDate([st], today, readingsByKey).map((t) => ({ type: t.type, done: t.done })),
       };

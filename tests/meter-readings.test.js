@@ -52,4 +52,19 @@ assert.strictEqual(MR.tasksForDate([{ room: "204", guest: "B", checkIn: "2026-12
 assert.strictEqual(MR.lastDayOfMonth("2028-02-10"), "2028-02-29");
 assert.strictEqual(MR.lastDayOfMonth("2026-12-05"), "2026-12-31");
 
+// ── รูปถ่ายมิเตอร์ ──
+{
+  const base = MR.addReading([], { type: "checkin", date: "2026-12-22", value: 5578 }).readings;
+  assert.strictEqual(base[0].photo, "");
+  const p = MR.setPhoto(base, "2026-12-22", "checkin", "1AbC_dEf-123456");
+  assert.ok(p.ok); assert.strictEqual(p.readings[0].photo, "1AbC_dEf-123456");
+  assert.strictEqual(MR.setPhoto(base, "2026-12-22", "checkin", "bad id!").error, "bad_photo");
+  assert.strictEqual(MR.setPhoto(base, "2026-12-22", "checkin", "short").error, "bad_photo");
+  assert.strictEqual(MR.setPhoto(base, "2030-01-01", "month", "1AbC_dEf-123456").error, "not_found");
+  assert.strictEqual(MR.setPhoto(p.readings, "2026-12-22", "checkin", "").readings[0].photo, "");        // ลบรูป
+  const fixed = MR.addReading(p.readings, { type: "checkin", date: "2026-12-22", value: 5580 });        // แก้เลข = เก็บรูปเดิม
+  assert.ok(fixed.ok); assert.strictEqual(fixed.readings[0].photo, "1AbC_dEf-123456"); assert.strictEqual(fixed.readings[0].value, 5580);
+  assert.strictEqual(MR.normalizeReadings([{ type: "month", date: "2026-12-31", value: 1, photo: "<script>" }])[0].photo, ""); // รหัสรูปแปลก ๆ ถูกตัดทิ้ง
+}
+
 console.log("meter-readings tests passed");
