@@ -456,9 +456,11 @@ function formatThaiDate(iso) {
   return "วัน" + D[d.getDay()] + "ที่ " + d.getDate() + " " + M[d.getMonth()] + " " + (d.getFullYear() + 543);
 }
 // บรรทัดย่อยใต้แต่ละห้องในสรุปแม่บ้าน: จำนวนแขก (ผู้ใหญ่/เด็ก) + note มัดจำ (ถ้ามี)
+// สรุป 19:00 แสดงเฉพาะโน้ตมัดจำ (เช่น "มัดจำ 3,000 บาท") — โน้ตอื่นที่แอดมินพิมพ์เองในแดชบอร์ดไม่ส่งเข้ากลุ่มแม่บ้าน
+function depositNote(r) { return r && r.note && /มัดจำ/.test(r.note) ? String(r.note).trim() : ""; }
 function guestNoteLine(r) {
-  // ไม่แนบโน้ตแขก (📝) ในสรุป 19:00 — โน้ตที่แอดมินเพิ่มในแดชบอร์ดไม่ส่งเข้ากลุ่มแม่บ้าน
-  return "     " + guestsLine(r.guests) + "\n";
+  const dep = depositNote(r);
+  return "     " + guestsLine(r.guests) + (dep ? "  💰 " + dep : "") + "\n";
 }
 // ── ทำความสะอาดประจำสัปดาห์ (ผู้เช่ารายเดือน) ──────────────────────
 // ใช้เฉพาะ booking ที่เช็คอินตั้งแต่ WEEKLY_CLEANING_FROM_CHECKIN และพัก ≥ 30 คืน · เปิดด้วย WEEKLY_CLEANING_ENABLED=true
@@ -618,10 +620,10 @@ async function runHotelJob() {
       await redisSet("hotel_job_last_run", todayStr);
       return;
     }
-    const toItem = (r) => ({ room: r.room, name: r.guest, meta: guestsLine(r.guests) });
+    const toItem = (r) => ({ room: r.room, name: r.guest, meta: guestsLine(r.guests), note: depositNote(r) });
     // งานจดมิเตอร์ของห้องเช็คอิน/เช็คเอาท์ → บรรทัดงานเด่นใต้ชื่อแขก (ไม่ปนในบรรทัดย่อย)
     const toStayItem = (type) => (r) => ({ ...toItem(r), task: r.meter ? meterTaskTh(type) : "" });
-    const toWeeklyItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: [guestsLine(r.guests), r.linen ? "🧺 เปลี่ยนผ้า" : ""].filter(Boolean).join("  ·  ") });
+    const toWeeklyItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: [guestsLine(r.guests), r.linen ? "🧺 เปลี่ยนผ้า" : ""].filter(Boolean).join("  ·  "), note: depositNote(r) });
     const toExtraItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: ["ทำความสะอาดพิเศษ", r.linen ? "🧺 เปลี่ยนผ้า" : ""].filter(Boolean).join("  ·  ") });
     const toMeterItem = (t) => ({ room: t.room, name: t.guest, task: meterTaskTh(t.type) });
     const toSkipItem = (r) => ({ room: r.room + (r.type ? " " + r.type : ""), name: r.guest, meta: weeklyReasonTh(r.reason) });
