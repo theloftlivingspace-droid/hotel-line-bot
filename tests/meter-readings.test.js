@@ -63,4 +63,47 @@ assert.strictEqual(MR.validPhoto("/9j/4AAQSkZJRg=="), true);
 assert.strictEqual(MR.validPhoto("iVBORw0KGgo="), false);
 assert.strictEqual(MR.validPhoto("/9j/" + "A".repeat(900000)), false);
 
+// ── ดึงเลขสิ้นเดือนจาก Apartmentery ──
+{
+  const st = { checkIn: "2026-12-22", checkOut: "2027-03-10" };
+  assert.deepStrictEqual(MR.monthEnds(st.checkIn, st.checkOut), ["2026-12-31", "2027-01-31", "2027-02-28"]);
+  assert.deepStrictEqual(MR.monthEnds("2026-12-31", "2027-02-05"), ["2027-01-31"]);      // เช็คอินวันสิ้นเดือน ไม่นับเป็นสิ้นเดือน
+  assert.deepStrictEqual(MR.monthEnds("2026-12-22", "2026-12-31"), []);                   // เช็คเอาท์วันสิ้นเดือน = เลขเช็คเอาท์ ไม่ใช่สิ้นเดือน
+  const apt = [
+    { date: "2026-12-01", time: "11:27:21", value: 5578 },   // ก่อนเช็คอิน
+    { date: "2027-01-01", time: "11:02:10", value: 5720 },   // เดือน ธ.ค. จดวันที่ 1
+    { date: "2027-01-31", time: "16:30:00", value: 5900 },   // เดือน ม.ค. จดวันสุดท้าย
+  ];
+  const base = MR.addReading([], { type: "checkin", date: "2026-12-22", value: 5600 }).readings;
+  const p = MR.planImport(st, apt, base, { today: "2027-02-02" });
+  assert.deepStrictEqual(p.adds.map((a) => [a.monthEnd, a.date, a.value]), [["2026-12-31", "2027-01-01", 5720], ["2027-01-31", "2027-01-31", 5900]]);
+  assert.strictEqual(p.readings.filter((r) => r.src === "apartmentery").length, 2);
+  assert.strictEqual(p.skips[0].reason, "no_reading"); assert.strictEqual(p.skips[0].monthEnd, "2027-02-28");
+  assert.strictEqual(p.skips[0].windowClosed, false);                                       // ยังไม่ถึงปลายหน้าต่างของ ก.พ.
+  assert.strictEqual(MR.planImport(st, apt, base, { today: "2027-03-05" }).skips.find((s) => s.monthEnd === "2027-02-28").windowClosed, true);
+  // ซ้ำได้ปลอดภัย: รันอีกรอบไม่เพิ่ม
+  const again = MR.planImport(st, apt, p.readings, { today: "2027-02-02" });
+  assert.strictEqual(again.adds.length, 0); assert.ok(again.skips.filter((s) => s.reason === "already").length === 2);
+  // แม่บ้านจดเองไว้แล้ว (วันที่ 31 ธ.ค.) → ไม่ทับ ไม่เพิ่มเลขวันที่ 1
+  const manual = MR.addReading(base, { type: "month", date: "2026-12-31", value: 5715 }).readings;
+  const keep = MR.planImport(st, apt, manual, { today: "2027-02-02" });
+  assert.strictEqual(keep.adds.map((a) => a.monthEnd).includes("2026-12-31"), false);
+  assert.strictEqual(keep.skips.find((s) => s.monthEnd === "2026-12-31").reason, "already");
+  // เลขต่ำกว่าเลขก่อนหน้า / ทศนิยม → ไม่บันทึก แต่รายงานเหตุผล
+  const low = MR.planImport(st, [{ date: "2027-01-01", time: "10:00:00", value: 5000 }], base, {});
+  assert.strictEqual(low.adds.length, 0); assert.strictEqual(low.skips[0].reason, "lower_than_previous");
+  const dec = MR.planImport(st, [{ date: "2027-01-01", time: "10:00:00", value: 5720.5 }], base, {});
+  assert.strictEqual(dec.skips[0].reason, "non_integer");
+  // ช่วงวันที่: จดก่อนสิ้นเดือนเกิน 1 วัน หรือหลังเกิน 3 วัน ไม่ถูกนับ · ใช้เลขล่าสุดในช่วง
+  assert.strictEqual(MR.planImport(st, [{ date: "2026-12-28", time: "09:00:00", value: 5650 }], base, {}).adds.length, 0);
+  assert.strictEqual(MR.planImport(st, [{ date: "2027-01-05", time: "09:00:00", value: 5730 }], base, {}).adds.length, 0);
+  const two = MR.planImport(st, [{ date: "2026-12-31", time: "09:00:00", value: 5710 }, { date: "2027-01-01", time: "11:00:00", value: 5722 }], base, {});
+  assert.strictEqual(two.adds[0].value, 5722);
+  // ข้อมูลขยะไม่ทำให้พัง
+  assert.strictEqual(MR.planImport(st, [null, { date: "x", value: 1 }, { date: "2027-01-01", value: "abc" }], base, {}).adds.length, 0);
+  // src ถูกเก็บ และการแก้เลขด้วยมือภายหลัง = ตัดป้าย apartmentery ออก
+  const edited = MR.addReading(p.readings, { type: "month", date: "2027-01-01", value: 5721 });
+  assert.ok(!edited.readings.find((r) => r.date === "2027-01-01").src);
+}
+
 console.log("meter-readings tests passed");

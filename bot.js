@@ -545,6 +545,55 @@ async function applyMeterOp(rows, b) {
   return (await redisSet(key, r.readings)) ? { ok: true } : { ok: false, error: "redis_failed" };
 }
 
+// ── ดึงเลขมิเตอร์สิ้นเดือนจาก Apartmentery ──────────────────────────────────
+// GAS (MeterSync.gs) อ่านเลขของห้อง The Loft จากสาขา ณัฐนาฏ ใน Apartmentery แล้วส่งเข้ามาที่นี่ · บอทเลือกเลขที่ตรงสิ้นเดือนของแต่ละ stay
+// (รับเลขที่จดช่วงสิ้นเดือน-1 ถึง +3 วัน) บันทึกเป็นเลข "สิ้นเดือน" ป้าย apartmentery · เลขที่แม่บ้านจดเองมาก่อนไม่ถูกทับ · เรียกซ้ำได้ปลอดภัย
+function meterImportReasonTh(a) {
+  if (a.reason === "lower_than_previous") return "เลขต่ำกว่าเลขก่อนหน้า (" + a.value + ")";
+  if (a.reason === "non_integer") return "เลขเป็นทศนิยม (" + a.value + ")";
+  if (a.reason === "no_reading") return "ไม่พบเลขสิ้นเดือน " + a.monthEnd + " ใน Apartmentery";
+  return a.reason;
+}
+async function importMeterReadings(rows, payload) {
+  const today = bangkokDate(0), rate = MR.rate();
+  const { stays } = await loadMeterStays(rows, today);
+  const src = (payload && payload.readings) || {};
+  const report = { added: [], alerts: [] };
+  for (const st of stays) {
+    const apt = Array.isArray(src[st.room]) ? src[st.room] : [];
+    if (!apt.length) continue;
+    const key = "meter:" + st.room + ":" + st.checkIn;
+    const plan = MR.planImport(st, apt, (await redisGet(key)) || [], { today });
+    if (plan.adds.length) {
+      if (!(await redisSet(key, plan.readings))) { report.alerts.push({ room: st.room, reason: "redis_failed" }); continue; }
+      for (const a of plan.adds) {
+        const seg = MR.segments(plan.readings, rate).find((g) => g.to === a.date && g.endType === "month");
+        report.added.push({ room: st.room, date: a.date, value: a.value, from: seg && seg.from, units: seg && seg.units, amount: seg && seg.amount });
+      }
+    }
+    for (const s of plan.skips) {
+      if (s.reason === "already") continue;
+      if (s.reason === "no_reading" && !s.windowClosed) continue;      // ยังไม่ถึงปลายช่วงที่ Apartmentery จะจด
+      report.alerts.push({ room: st.room, ...s });
+    }
+  }
+  if (ADMIN_USER && (report.added.length || report.alerts.length)) {
+    const lines = [];
+    if (report.added.length) {
+      lines.push("🔌 ดึงเลขมิเตอร์สิ้นเดือนจาก Apartmentery แล้ว");
+      report.added.forEach((a) => lines.push("• ห้อง " + a.room + ": " + a.value + " (" + a.date + ")" + (a.units != null ? " → " + a.from + "–" + a.date + " = " + a.units + " หน่วย ฿" + a.amount.toLocaleString("en-US") : "")));
+      lines.push("เปิด แม่บ้าน › ค่าไฟ เพื่อคัดลอกข้อความส่งคำขอ");
+    }
+    if (report.alerts.length) {
+      lines.push("⚠️ เลขมิเตอร์จาก Apartmentery ที่ต้องตรวจ (ไม่ได้บันทึก)");
+      report.alerts.forEach((a) => lines.push("• ห้อง " + a.room + ": " + meterImportReasonTh(a)));
+      lines.push("กรอกเองได้ที่ แม่บ้าน › ค่าไฟ");
+    }
+    try { await linePush(ADMIN_USER, [{ type: "text", text: lines.join("\n") }]); } catch (e) { console.error("ส่งแจ้งเตือนดึงมิเตอร์ล้มเหลว: " + e.message); }
+  }
+  return report;
+}
+
 // บันทึก/ยกเลิกคำขอ "ข้ามรอบ" (skip) หรือ "เปลี่ยนผ้า" (linen) ของห้องในวันหนึ่ง — ใช้ร่วมกันทั้งคำสั่ง LINE และ API ของแดชบอร์ด
 async function setWeeklyFlag(kind, room, date, on) {
   const cfg = WC.getConfig();
@@ -2496,6 +2545,14 @@ app.put("/api/meter/reading", adminAuth, async (req, res) => {
     const rows = await fetchSheetData();
     const r = await applyMeterOp(rows, req.body || {});
     res.status(r.ok ? 200 : 400).json(r);
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// GAS ส่งเลขมิเตอร์จาก Apartmentery มาที่นี่ (x-admin-token) body: { readings: { "205": [{date:"2026-12-01", time:"11:27:21", value:5019}, ...], ... } }
+app.post("/api/meter/import", adminAuth, async (req, res) => {
+  try {
+    const rows = await fetchSheetData();
+    const report = await importMeterReadings(rows, req.body || {});
+    res.json({ ok: true, added: report.added.length, alerts: report.alerts.length, detail: report });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 app.post("/api/daily-summary/run", adminAuth, async (req, res) => {
