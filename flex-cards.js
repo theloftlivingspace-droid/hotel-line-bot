@@ -94,7 +94,6 @@ function buildMaidPlanFlex({ checkIns, checkOuts, stayOvers, weeklyCleans, weekl
   }
   if (meterTasks.length) blocks.push(fxGroup("🔌 จดมิเตอร์ไฟ (" + meterTasks.length + " ห้อง)", meterTasks));
   if (weeklyExtras.length) blocks.push(fxGroup("🧽 งานพิเศษตามคำขอ (" + weeklyExtras.length + " ห้อง)", weeklyExtras));
-  if (meterCount) blocks.push(fxCallout("🔌 งานจดมิเตอร์ไฟ", "บันทึกเลขที่ dashboard › เมนู แม่บ้าน › แท็บ ค่าไฟ (ถ่ายรูปมิเตอร์เก็บไว้ด้วย)", C.amberBg, C.amberTx));
   if (weeklySkipped.length) blocks.push(fxGroup("⏭ ข้ามรอบ — ไม่ต้องเข้าห้อง", weeklySkipped));
   const alt = "รายการห้องพักวันพรุ่งนี้: เช็คอิน " + checkIns.length + " ห้อง, เช็คเอาท์ " + checkOuts.length + " ห้อง" + (stayOvers.length ? ", ต่อพัก " + stayOvers.length + " ห้อง" : "") + (weeklyCleans.length ? ", ทำความสะอาดประจำสัปดาห์ " + weeklyCleans.length + " ห้อง" : "") + (weeklyExtras.length ? ", งานพิเศษ " + weeklyExtras.length + " ห้อง" : "") + (meterCount ? ", จดมิเตอร์ " + meterCount + " ห้อง" : "");
   return fxBubble({ title: "🏨 รายการห้องพักวันพรุ่งนี้", sub: dateLabel, rows, blocks, altText: alt, footerNote: "ส่งอัตโนมัติโดยระบบโรงแรม" });

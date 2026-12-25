@@ -70,11 +70,11 @@ console.log("flex-cards tests OK");
   const j = txt(withTask);
   assertM.ok(j.includes("🔌 จดเลขมิเตอร์ไฟตอนเช็คอิน"), "task line shown");
   assertM.ok(!j.includes('"จดมิเตอร์ไฟ"'), "no separate meter summary row");
-  assertM.ok(j.includes("dashboard › เมนู แม่บ้าน › แท็บ ค่าไฟ"), "tells where to record");
+  assertM.ok(!j.includes("งานจดมิเตอร์ไฟ") && !j.includes("dashboard › เมนู แม่บ้าน"), "no meter callout box");
   assertM.ok(withTask.altText.includes("จดมิเตอร์ 1 ห้อง"));
   const none = txt(FCm.buildMaidPlanFlex({ checkIns: [{ room: "205", name: "A", meta: "" }], checkOuts: [], stayOvers: [], dateLabel: "x" }));
   assertM.ok(!none.includes("จดมิเตอร์") && !none.includes("🔌"), "no meter text when no task");
   const monthEnd = txt(FCm.buildMaidPlanFlex({ checkIns: [], checkOuts: [], stayOvers: [], meterTasks: [{ room: "204 Elegance", name: "B", task: "จดเลขมิเตอร์ไฟสิ้นเดือน + ถ่ายรูป" }], dateLabel: "x" }));
-  assertM.ok(monthEnd.includes("🔌 งานจดมิเตอร์ไฟ") && monthEnd.includes("🔌 จดเลขมิเตอร์ไฟสิ้นเดือน"));
+  assertM.ok(monthEnd.includes("🔌 จดเลขมิเตอร์ไฟสิ้นเดือน") && !monthEnd.includes("งานจดมิเตอร์ไฟ"));
   console.log("flex-cards meter-task tests OK");
 }
