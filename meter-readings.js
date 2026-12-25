@@ -15,12 +15,13 @@ const toMs = (iso) => Date.parse(iso + "T00:00:00Z");
 const addDays = (iso, n) => new Date(toMs(iso) + n * 86400000).toISOString().slice(0, 10);
 const lastDayOfMonth = (iso) => { const d = new Date(toMs(iso)); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10); };
 const round2 = (n) => Math.round(n * 100) / 100;
+const diffDays = (a, b) => Math.round((toMs(b) - toMs(a)) / 86400000);   // b - a
 
 // แถวที่ผู้ใช้ส่งมา → เรียงตามวันที่ (วันเดียวกัน: checkin < month < checkout)
 function normalizeReadings(list) {
   return (Array.isArray(list) ? list : [])
     .filter((r) => r && TYPES.includes(r.type) && ISO.test(r.date) && Number.isInteger(r.value) && r.value >= 0)
-    .map((r) => ({ type: r.type, date: r.date, value: r.value, billed: !!r.billed, ...(r.photo ? { photo: true } : {}) }))
+    .map((r) => ({ type: r.type, date: r.date, value: r.value, billed: !!r.billed, ...(r.photo ? { photo: true } : {}), ...(r.src === "apartmentery" ? { src: "apartmentery" } : {}) }))
     .sort((a, b) => a.date.localeCompare(b.date) || TYPES.indexOf(a.type) - TYPES.indexOf(b.type));
 }
 
@@ -42,7 +43,7 @@ function addReading(list, rec) {
   const rest = normalizeReadings(list).filter((r) => !(r.date === rec.date && r.type === rec.type));
   // แก้เลขของรายการเดิม → รูปมิเตอร์ที่แนบไว้ยังอยู่
   const hadPhoto = normalizeReadings(list).some((r) => r.date === rec.date && r.type === rec.type && r.photo);
-  const next = normalizeReadings(rest.concat([{ type: rec.type, date: rec.date, value: rec.value, billed: false, photo: hadPhoto }]));
+  const next = normalizeReadings(rest.concat([{ type: rec.type, date: rec.date, value: rec.value, billed: false, photo: hadPhoto, src: rec.src }]));
   for (let i = 1; i < next.length; i++) if (next[i].value < next[i - 1].value) return { ok: false, error: "lower_than_previous", at: next[i].date };
   return { ok: true, readings: next };
 }
@@ -87,4 +88,38 @@ function tasksForDate(stays, date, readingsByKey) {
   return out.sort((a, b) => a.room.localeCompare(b.room));
 }
 
-module.exports = { TYPES, rate, normalizeReadings, segments, addReading, removeReading, setBilled, setPhoto, validPhoto, photoKey, requestText, tasksForDate, lastDayOfMonth, addDays };
+// ── ดึงเลขสิ้นเดือนจาก Apartmentery (สาขา ณัฐนาฏ จดมิเตอร์ห้อง The Loft ไว้ให้อยู่แล้ว) ──
+// วันที่จดใน Apartmentery ไม่ตายตัว (บางเดือนวันสุดท้าย บางเดือนวันที่ 1) → รับเลขที่จดช่วง [สิ้นเดือน-1 วัน, สิ้นเดือน+3 วัน]
+const IMPORT_BEFORE = 1, IMPORT_AFTER = 3;
+// วันสุดท้ายของเดือนที่อยู่ระหว่างการเข้าพัก (เช็คอิน < วันนั้น < เช็คเอาท์)
+function monthEnds(checkIn, checkOut) {
+  const out = [];
+  let L = lastDayOfMonth(checkIn);
+  while (L < checkOut) { if (L > checkIn) out.push(L); L = lastDayOfMonth(addDays(L, 1)); }
+  return out;
+}
+// stay = {checkIn, checkOut} · aptRows = [{date:'YYYY-MM-DD', time, value}] ของห้องนั้นจาก Apartmentery · existing = เลขที่จดไว้แล้ว
+// ผล: { adds, skips, readings } — เลขที่แม่บ้านจดเองมาก่อน (type month ภายใน ±3 วัน) ถูกเก็บไว้ ไม่ทับ
+function planImport(stay, aptRows, existing, opts) {
+  const today = (opts && opts.today) || "";
+  const rows = (Array.isArray(aptRows) ? aptRows : [])
+    .filter((r) => r && ISO.test(String(r.date || "")) && Number.isFinite(Number(r.value)))
+    .map((r) => ({ date: r.date, time: String(r.time || ""), value: Number(r.value) }))
+    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  let cur = normalizeReadings(existing);
+  const adds = [], skips = [];
+  for (const L of monthEnds(stay.checkIn, stay.checkOut)) {
+    const lo = addDays(L, -IMPORT_BEFORE), hi = addDays(L, IMPORT_AFTER);
+    const cands = rows.filter((r) => r.date >= lo && r.date <= hi && r.date > stay.checkIn && r.date <= stay.checkOut);
+    const pick = cands[cands.length - 1];
+    if (!pick) { skips.push({ monthEnd: L, reason: "no_reading", windowClosed: !!today && today > hi }); continue; }
+    if (!Number.isInteger(pick.value)) { skips.push({ monthEnd: L, reason: "non_integer", date: pick.date, value: pick.value }); continue; }
+    if (cur.some((r) => r.type === "month" && Math.abs(diffDays(r.date, pick.date)) <= 3)) { skips.push({ monthEnd: L, reason: "already" }); continue; }
+    const r = addReading(cur, { type: "month", date: pick.date, value: pick.value, src: "apartmentery" });
+    if (!r.ok) { skips.push({ monthEnd: L, reason: r.error, date: pick.date, value: pick.value }); continue; }
+    cur = r.readings; adds.push({ monthEnd: L, date: pick.date, value: pick.value });
+  }
+  return { adds, skips, readings: cur };
+}
+
+module.exports = { TYPES, rate, normalizeReadings, segments, addReading, removeReading, setBilled, setPhoto, validPhoto, photoKey, requestText, tasksForDate, lastDayOfMonth, addDays, monthEnds, planImport };
