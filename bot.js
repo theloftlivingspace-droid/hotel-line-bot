@@ -592,7 +592,6 @@ function buildHotelMessage(checkIns, checkOuts, targetDate, stayOvers, weekly) {
   if ((weekly.meter || []).length > 0) {
     msg += "\n🔌 จดมิเตอร์ไฟ (" + weekly.meter.length + " ห้อง)\n";
     weekly.meter.forEach(r => { msg += "  🔌 ห้อง " + r.room + "  —  " + meterTaskTh(r.type) + "\n"; });
-    msg += "  บันทึกเลขที่ dashboard › แม่บ้าน › ค่าไฟ\n";
   }
   if ((weekly.extras || []).length > 0) {
     msg += "\n🧽 งานพิเศษตามคำขอ (" + weekly.extras.length + " ห้อง)\n";
