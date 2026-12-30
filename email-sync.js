@@ -495,7 +495,17 @@ function fixYearRollover(checkIn, checkOut) {
   return checkOut;
 }
 
-function isoDate(str) {
+// อีเมลบางแบบ (LH New Reservation) ไม่ระบุปี — อิงวันที่ของอีเมล ไม่ใช่วันที่ตอนรันสคริปต์
+// ถ้าวันที่ย้อนหลังวันอีเมลเกิน 60 วัน แปลว่าเป็นของปีถัดไป (จอง ธ.ค. เข้าพัก ม.ค.)
+function inferYear(month, day, refDate) {
+  const parsed = refDate ? new Date(refDate) : new Date();
+  const ref = isNaN(parsed) ? new Date() : parsed;
+  const year = new Date(ref.getTime() + 7 * 3600 * 1000).getUTCFullYear(); // เวลาไทย
+  const tooOld = Date.UTC(year, month - 1, day) < ref.getTime() - 60 * 86400000;
+  return tooOld ? year + 1 : year;
+}
+
+function isoDate(str, refDate) {
   const months = {
     // English full
     january:1, february:2, march:3, april:4, may:5, june:6,
@@ -509,7 +519,6 @@ function isoDate(str) {
   };
   const clean = str.replace(/(\d+)(st|nd|rd|th)/i, "$1").replace(/,/g, "").trim();
   const parts = clean.split(/\s+/);
-  const thisYear = new Date().getFullYear();
   // รองรับ "Month DD [YYYY]" (Airbnb: "Jun 20" หรือ "June 20, 2026") และ "DD Month YYYY"
   const shortMonth = (s) => {
     const m = months[s.toLowerCase()] || months[s.toLowerCase().substring(0,3)];
@@ -518,11 +527,11 @@ function isoDate(str) {
   if (shortMonth(parts[0])) {
     const mon = shortMonth(parts[0]);
     const day = parseInt(parts[1]);
-    const year = parts[2] ? parseInt(parts[2]) : thisYear;
+    const year = parts[2] ? parseInt(parts[2]) : inferYear(mon, day, refDate);
     if (day && mon) return year + "-" + String(mon).padStart(2,"0") + "-" + String(day).padStart(2,"0");
   }
   const day = parseInt(parts[0]), mon = months[(parts[1]||"").toLowerCase()] || months[parts[1]];
-  const year = parts[2] ? parseInt(parts[2]) : thisYear;
+  const year = parts[2] ? parseInt(parts[2]) : inferYear(mon, day, refDate);
   if (!day || !mon) return null;
   return year + "-" + String(mon).padStart(2,"0") + "-" + String(day).padStart(2,"0");
 }
@@ -603,14 +612,14 @@ function parseAirbnbDirectEmail(email) {
     checkOut = stay.checkOut;
   } else if (htmlDates.length >= 2) {
     // 2) รูปแบบเก่า (legacy fallback)
-    checkIn  = isoDate(htmlDates[0]);
-    checkOut = isoDate(htmlDates[1]);
+    checkIn  = isoDate(htmlDates[0], email.date);
+    checkOut = isoDate(htmlDates[1], email.date);
   } else if (dateLineMatch) {
-    checkIn  = isoDate(dateLineMatch[1]);
-    checkOut = isoDate(dateLineMatch[2]);
+    checkIn  = isoDate(dateLineMatch[1], email.date);
+    checkOut = isoDate(dateLineMatch[2], email.date);
   } else if (inMatchFb && outMatchFb) {
-    checkIn  = isoDate(inMatchFb[1]);
-    checkOut = isoDate(outMatchFb[1]);
+    checkIn  = isoDate(inMatchFb[1], email.date);
+    checkOut = isoDate(outMatchFb[1], email.date);
   } else {
     // ไม่ใช้ htmlBodyDates/subject เดาอีกต่อไป: เคยหยิบ "arrives Feb 3" ซ้ำเป็น check-out
     checkIn  = null;
@@ -724,8 +733,8 @@ function parseExpediaDetailEmail(email) {
   }
 
   const guest    = guestMatch[1].trim();
-  const checkIn  = isoDate(inMatch[1].replace(/-/g, " "));
-  let checkOut = isoDate(outMatch[1].replace(/-/g, " "));
+  const checkIn  = isoDate(inMatch[1].replace(/-/g, " "), email.date);
+  let checkOut = isoDate(outMatch[1].replace(/-/g, " "), email.date);
   const roomName = roomMatch ? roomMatch[1].trim() : "";
   const channel  = normalizeChannel("", subject, body); // subject มีคำว่า "Expedia" อยู่แล้ว
 
@@ -789,14 +798,14 @@ function parseEmail(email) {
   if (mEn) {
     guest    = mEn[1].trim();
     roomName = mEn[2].trim();
-    checkIn  = isoDate(mEn[3].trim());
-    checkOut = isoDate(mEn[4].trim());
+    checkIn  = isoDate(mEn[3].trim(), email.date);
+    checkOut = isoDate(mEn[4].trim(), email.date);
     channel  = normalizeChannel(mEn[5], subject, body);
   } else if (mTh) {
     guest    = mTh[1].trim();
     roomName = mTh[2].trim();
-    checkIn  = isoDate(mTh[3].trim());
-    checkOut = isoDate(mTh[4].trim());
+    checkIn  = isoDate(mTh[3].trim(), email.date);
+    checkOut = isoDate(mTh[4].trim(), email.date);
     channel  = normalizeChannel(mTh[5], subject, body);
   } else {
     console.log("parse FAIL (no match): subject=" + subject.substring(0, 80));
