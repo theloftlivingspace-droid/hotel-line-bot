@@ -38,7 +38,7 @@ assert.strictEqual(MR.setBilled(fix.readings, "2030-01-01", "month", true).error
 assert.strictEqual(MR.removeReading(fix.readings, "2026-12-31", "month").length, 2);
 
 // ── ข้อความไว้ส่งใน Resolution Center ──
-assert.strictEqual(MR.requestText("205", segs[0], 10), "Electricity, room 205, 2026-12-22 to 2026-12-31: meter 5578 → 5710 = 132 units × THB10 = THB1,320");
+assert.strictEqual(MR.requestText("205", segs[0], 10), "Electricity charge, room 205\nPeriod: from 22 Dec 2026 (check-in) to 31 Dec 2026 (month end)\nMeter: 5578 → 5710 = 132 units\nAmount: 132 units × THB10 = THB1,320\nPlease pay through the Airbnb Resolution Center: https://www.airbnb.com/resolutions");
 
 // ── งานจดมิเตอร์ของวัน ──
 const stays = [{ room: "205", guest: "A", checkIn: "2026-12-22", checkOut: "2027-01-22" }, { room: "204", guest: "B", checkIn: "2026-12-20", checkOut: "2027-01-31" }];
