@@ -30,7 +30,7 @@ function segments(readings, ratePerUnit) {
   const rs = normalizeReadings(readings), out = [];
   for (let i = 1; i < rs.length; i++) {
     const a = rs[i - 1], b = rs[i], units = b.value - a.value;
-    out.push({ from: a.date, to: b.date, fromValue: a.value, toValue: b.value, units, amount: round2(units * ratePerUnit), billed: b.billed, endType: b.type, ok: units >= 0 });
+    out.push({ from: a.date, to: b.date, fromValue: a.value, toValue: b.value, units, amount: round2(units * ratePerUnit), billed: b.billed, fromType: a.type, endType: b.type, ok: units >= 0 });
   }
   return out;
 }
@@ -69,9 +69,19 @@ function validPhoto(b64) {
 const photoKey = (room, checkIn, type, date) => "meter_img:" + [room, checkIn, type, date].join(":");
 
 // ข้อความไว้คัดลอกไปส่งคำขอใน Resolution Center (ภาษาอังกฤษ เห็นโดยแขก)
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const LABEL = { checkin: "check-in", month: "month end", checkout: "check-out" };
+const niceDate = (iso) => Number(iso.slice(8)) + " " + MONTHS[Number(iso.slice(5, 7)) - 1] + " " + iso.slice(0, 4);
+const RESOLUTION_URL = "https://www.airbnb.com/resolutions";
 function requestText(room, seg, ratePerUnit) {
-  return "Electricity, room " + room + ", " + seg.from + " to " + seg.to + ": meter " + seg.fromValue + " → " + seg.toValue +
-    " = " + seg.units + " units × THB" + ratePerUnit + " = THB" + seg.amount.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  const at = (date, type) => niceDate(date) + (LABEL[type] ? " (" + LABEL[type] + ")" : "");
+  return [
+    "Electricity charge, room " + room,
+    "Period: from " + at(seg.from, seg.fromType) + " to " + at(seg.to, seg.endType),
+    "Meter: " + seg.fromValue + " → " + seg.toValue + " = " + seg.units + " units",
+    "Amount: " + seg.units + " units × THB" + ratePerUnit + " = THB" + seg.amount.toLocaleString("en-US", { maximumFractionDigits: 2 }),
+    "Please pay through the Airbnb Resolution Center: " + RESOLUTION_URL,
+  ].join("\n");
 }
 
 // งานจดมิเตอร์ของ "วันนี้/พรุ่งนี้" (date) ต่อ stay ที่เข้าเกณฑ์: เช็คอิน / เช็คเอาท์ / สิ้นเดือน
