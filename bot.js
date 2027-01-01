@@ -1651,7 +1651,7 @@ function adminAuth(req, res, next) {
 }
 
 // ─── Bill History helpers ────────────────────────────────────────
-const { defaultBillMonth, recordBills } = require("./bill-history");
+const { defaultBillMonth, recordBills, displayHistory } = require("./bill-history");
 async function loadBillHistory() { return (await redisGet("bill_history")) || []; }
 async function saveBillHistory(h) { await redisSet("bill_history", h); }
 
@@ -2036,7 +2036,7 @@ app.post("/api/upload-invoice", adminAuth, upload.single("file"), async (req, re
     res.json({ ok: true, total: Object.keys(newRooms).length, archived: billMonth, skipped: skipped.length });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.get("/api/bill-history", adminAuth, async (req, res) => { res.json(await loadBillHistory()); });
+app.get("/api/bill-history", adminAuth, async (req, res) => { res.json(displayHistory(await loadBillHistory())); });
 app.delete("/api/rooms/reset", adminAuth, async (req, res) => {
   const oldRooms = await loadRooms(), freshRooms = buildDefaultRooms(), now = new Date();
   const monthLabel = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
