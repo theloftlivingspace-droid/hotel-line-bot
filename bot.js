@@ -1651,6 +1651,7 @@ function adminAuth(req, res, next) {
 }
 
 // ─── Bill History helpers ────────────────────────────────────────
+const { defaultBillMonth, recordBills } = require("./bill-history");
 async function loadBillHistory() { return (await redisGet("bill_history")) || []; }
 async function saveBillHistory(h) { await redisSet("bill_history", h); }
 
@@ -2013,13 +2014,8 @@ app.post("/api/upload-invoice", adminAuth, upload.single("file"), async (req, re
     if (!rows.length) return res.status(400).json({ error: "ไม่พบข้อมูลในไฟล์" });
     const firstRow = rows[0];
     if (!["ห้อง", "ลูกค้า", "ยอดรวม", "ลิงก์สาธารณะ"].every(k => k in firstRow)) return res.status(400).json({ error: "ไม่พบคอลัมน์ที่จำเป็น" });
-    const oldRooms = await loadRooms(), now = new Date();
-    const monthLabel = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-    const history = await loadBillHistory();
-    if (!history.find(h => h.month === monthLabel)) {
-      history.unshift({ month: monthLabel, archivedAt: now.toISOString(), rooms: Object.values(oldRooms).map(r => ({ roomNumber: r.roomNumber, tenantName: r.tenantName, amount: r.amount, invoiceLink: r.invoiceLink, lineUserId: r.lineUserId })) });
-      if (history.length > 24) history.pop(); await saveBillHistory(history);
-    }
+    const oldRooms = await loadRooms();
+    const billMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(req.body?.billMonth || "") ? req.body.billMonth : defaultBillMonth();
     const newRooms = {}; const skipped = [];
     rows.filter(r => r["ลิงก์สาธารณะ"]?.includes("aprty.co/i/")).forEach(row => {
       const roomNum = String(row["ห้อง"]).padStart(3, "0").replace(/^0+(\d{3,})$/, "$1");
@@ -2028,6 +2024,7 @@ app.post("/api/upload-invoice", adminAuth, upload.single("file"), async (req, re
     });
     if (!Object.keys(newRooms).length) return res.status(400).json({ error: "ไม่พบข้อมูลห้องที่ถูกต้อง" });
     await saveRooms(newRooms);
+    await saveBillHistory(recordBills(await loadBillHistory(), { billMonth, oldRooms, newRooms }));
     // ล้าง confirmed payments เก่า เพื่อให้สถานะชำระรีเซ็ตพร้อมบิลใหม่
     const oldPayments = await loadPayments();
     const resetPayments = oldPayments.map(p => p.status === "confirmed" ? { ...p, status: "archived" } : p);
@@ -2036,7 +2033,7 @@ app.post("/api/upload-invoice", adminAuth, upload.single("file"), async (req, re
     const bkk = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Bangkok" }));
     const monthKey = `send_rent_${bkk.getFullYear()}_${bkk.getMonth() + 1}`;
     await redisDel(monthKey);
-    res.json({ ok: true, total: Object.keys(newRooms).length, archived: monthLabel, skipped: skipped.length });
+    res.json({ ok: true, total: Object.keys(newRooms).length, archived: billMonth, skipped: skipped.length });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.get("/api/bill-history", adminAuth, async (req, res) => { res.json(await loadBillHistory()); });
