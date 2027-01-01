@@ -213,6 +213,7 @@ textarea.input{resize:vertical;line-height:1.7}
           <span>อัปเดตและส่งบิล</span>
           <div style="display:flex;gap:8px;align-items:center">
             <span id="bill-result" style="font-size:14px;color:#64748b"></span>
+            <span style="font-size:12px;color:#64748b">บิลเดือน <input type="month" id="bill-month"></span>
             <label class="upload-label" id="upload-btn">📂 อัปโหลด Excel เดือนใหม่<input type="file" accept=".xlsx,.xls" style="display:none" onchange="uploadInvoice(this)"></label>
             <button class="btn btn-primary" onclick="sendAllBills()" id="send-all-btn">📤 ส่งบิลทุกห้อง</button>
           </div>
@@ -628,13 +629,18 @@ function renderBillTable(paidRooms=new Set()){
   }).join("");
 }
 
+(function(){
+  const b=new Date(Date.now()+7*3600*1000);
+  document.getElementById("bill-month").value=new Date(Date.UTC(b.getUTCFullYear(),b.getUTCMonth()+(b.getUTCDate()>=20?1:0),1)).toISOString().slice(0,7);
+})();
 async function uploadInvoice(input){
   const file=input.files[0]; if(!file)return;
-  if(!confirm(`อัปโหลด "${file.name}"?\n\nระบบจะ archive เดือนเก่าและอัปเดตข้อมูลใหม่ทั้งหมด`)){input.value="";return;}
+  const billMonth=document.getElementById("bill-month").value;
+  if(!confirm(`อัปโหลด "${file.name}"?\n\nบิลเดือน ${billMonth||"(อัตโนมัติ)"} — อัปเดตข้อมูลห้องใหม่ทั้งหมด`)){input.value="";return;}
   const label=document.getElementById("upload-btn"),result=document.getElementById("bill-result");
   label.textContent="⏳ กำลังอัปโหลด…"; result.textContent="";
   try{
-    const form=new FormData(); form.append("file",file);
+    const form=new FormData(); form.append("file",file); form.append("billMonth",billMonth);
     const res=await fetch(`/api/upload-invoice?token=${TOKEN}`,{method:"POST",headers:{"x-admin-token":TOKEN},body:form});
     const data=await res.json();
     if(!res.ok)throw new Error(data.error||"อัปโหลดไม่สำเร็จ");
