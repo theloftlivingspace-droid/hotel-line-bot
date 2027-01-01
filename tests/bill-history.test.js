@@ -12,4 +12,8 @@ assert.strictEqual(h.length, 3);
 assert.strictEqual(h[0].rooms[0].amount, 3);
 h = recordBills(h, { billMonth: "2027-02", oldRooms: room(3), newRooms: room(4) });
 assert.deepStrictEqual(h.slice(0, 2).map(x => x.month), ["2027-02", "2027-01"]);
+const { displayHistory } = require("../bill-history");
+assert.deepStrictEqual(
+  displayHistory([{ month: "2026-10" }, { month: "2027-01" }, { month: "2027-01", billMonth: "2027-01" }, { month: "ก่อน 2027-02" }]).map(x => x.month),
+  ["2026-09", "2026-12", "2027-01", "ก่อน 2027-02"]);
 console.log("bill-history ok");

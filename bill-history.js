@@ -21,4 +21,14 @@ function recordBills(history, { billMonth, oldRooms, newRooms, now = new Date() 
   return [...dated, ...rest.filter(h => !h.billMonth)].slice(0, 24);
 }
 
-module.exports = { defaultBillMonth, recordBills };
+// รายการแบบเดิมติดป้ายเป็นเดือนที่อัปโหลด แต่เก็บบิลของเดือนก่อนหน้า
+// ปรับป้ายเฉพาะตอนแสดงผล ไม่แก้ข้อมูลที่เก็บไว้
+function displayHistory(history) {
+  return history.map(h => {
+    const m = !h.billMonth && /^(\d{4})-(\d{2})$/.exec(h.month);
+    if (!m) return h;
+    return { ...h, month: new Date(Date.UTC(+m[1], +m[2] - 2, 1)).toISOString().slice(0, 7) };
+  });
+}
+
+module.exports = { defaultBillMonth, recordBills, displayHistory };
