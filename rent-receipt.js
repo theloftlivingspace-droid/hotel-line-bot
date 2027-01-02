@@ -11,6 +11,7 @@
 //      RENT_RECEIPT_GAS_URL (URL web app ของโปรเจกต์ loft-booking-invoice-todo ลงท้าย /exec)
 //      RENT_RECEIPT_SECRET (ตรงกับ Script Property ฝั่ง GAS)
 //      RENT_RECEIPT_TIMEOUT_MS (ค่าเริ่มต้น 300000)
+//      RENT_RECEIPT_STRICT (1 = ออกอัตโนมัติเฉพาะยอดตรง/AI ไม่ติดธง ; ค่าเริ่มต้น = แอดมินกดยืนยันก็ออกเลย)
 //      RENT_RECEIPT_NOTIFY (problems = แจ้งเฉพาะที่มีปัญหา [ค่าเริ่มต้น] | all = แจ้งทุกครั้ง)
 
 const { lateFee } = require("./slip-ai");
@@ -59,21 +60,25 @@ function paymentMethodFor(payment) {
 function feeNoteFor(payment, roomsStore) {
   const fee = lateFee(payment.receivedAt || new Date().toISOString());
   if (!fee) return "";
-  const all = Object.values(roomsStore || {});
-  const sum = String(payment.roomNumber || "").split(",").map((x) => x.trim()).filter(Boolean)
-    .reduce((acc, num) => { const r = all.find((x) => String(x.roomNumber) === num); return acc + (r ? Number(r.amount) || 0 : 0); }, 0);
-  const received = Number(payment.slipAmount) + 1 > sum + fee;
-  return `ค่าปรับชำระล่าช้า ${fee / 100} วัน × 100 = ${fee.toLocaleString("th-TH")} บาท` + (received ? " (รับแล้ว แยกจากใบเสร็จนี้)" : " (ยังไม่ได้รับ)");
+  return `ค่าปรับชำระล่าช้า ${fee / 100} วัน × 100 = ${fee.toLocaleString("th-TH")} บาท`;
 }
 
 // ควรขอออกใบเสร็จอัตโนมัติไหม -> {ok, reason}
+// โหมดเข้มงวด (ไม่บังคับ): RENT_RECEIPT_STRICT=1 -> ต้องยอดสลิปตรง/AI ไม่ติดธง/ยอดที่คีย์เท่าค่าเช่า จึงออกอัตโนมัติ
+// ค่าเริ่มต้น = แอดมินกดยืนยันก็ออกใบเสร็จเลย (ผู้เช่าบางราย เช่น บริษัท Loft ถูกหักภาษี ณ ที่จ่าย 5% ของค่าเช่า ยอดโอนจึงน้อยกว่า invoice)
+function isStrict(env) {
+  return ["1", "true", "yes"].includes(String((env && env.RENT_RECEIPT_STRICT) || "").trim().toLowerCase());
+}
+
 function shouldRequestReceipt(payment, env) {
   if (getMode(env) === "off") return { ok: false, reason: "mode_off" };
   if (!env.RENT_RECEIPT_GAS_URL || !env.RENT_RECEIPT_SECRET) return { ok: false, reason: "not_configured" };
   if (!payment || payment.status !== "confirmed") return { ok: false, reason: "not_confirmed" };
   if (payment.receipt) return { ok: false, reason: "already_requested" };
-  if (payment.amountMatch !== true || payment.slipAmount == null) return { ok: false, reason: "amount_not_verified" };
-  if (Array.isArray(payment.aiFlags) && payment.aiFlags.length) return { ok: false, reason: "ai_flags:" + payment.aiFlags.join(",") };
+  if (isStrict(env)) {
+    if (payment.amountMatch !== true || payment.slipAmount == null) return { ok: false, reason: "amount_not_verified" };
+    if (Array.isArray(payment.aiFlags) && payment.aiFlags.length) return { ok: false, reason: "ai_flags:" + payment.aiFlags.join(",") };
+  }
   return { ok: true };
 }
 
@@ -154,7 +159,7 @@ async function handleConfirmedPayment(paymentId, deps) {
 
   const mode = getMode(env);
   const roomsStore = await deps.loadRooms();
-  if (payment.manualEntry) {
+  if (payment.manualEntry && isStrict(env)) {
     const chk = manualAmountCheck(payment, roomsStore);
     if (!chk.ok) {
       await deps.linePush(deps.adminUser, [{ type: "text", text: `🧾 ไม่ออกใบเสร็จอัตโนมัติ ห้อง ${payment.roomNumber}\n${chk.reason}\nกรุณาตรวจยอด หรือออกเองใน Apartmentery` }]).catch(() => {});
@@ -192,4 +197,4 @@ async function handleConfirmedPayment(paymentId, deps) {
   return outcome;
 }
 
-module.exports = { feeNoteFor, paymentMethodFor, getMode, selectRentRooms, paidDateFor, shouldRequestReceipt, manualAmountCheck, formatSummary, handleConfirmedPayment };
+module.exports = { isStrict, feeNoteFor, paymentMethodFor, getMode, selectRentRooms, paidDateFor, shouldRequestReceipt, manualAmountCheck, formatSummary, handleConfirmedPayment };
