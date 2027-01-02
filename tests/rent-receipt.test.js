@@ -35,9 +35,16 @@ const pay = (o = {}) => ({ id: "1", roomNumber: "310", status: "confirmed", amou
   assert.strictEqual(R.shouldRequestReceipt(pay({ status: "pending_review" }), ENV).reason, "not_confirmed");
   assert.deepStrictEqual({ ...R.shouldRequestReceipt(pay({ manualEntry: true }), ENV) }, { ok: true }); // คีย์เอง ไม่ต้องมีรูปสลิป
   assert.strictEqual(R.shouldRequestReceipt(pay({ receipt: {} }), ENV).reason, "already_requested");
-  assert.strictEqual(R.shouldRequestReceipt(pay({ amountMatch: false }), ENV).reason, "amount_not_verified");
-  assert.strictEqual(R.shouldRequestReceipt(pay({ slipAmount: null }), ENV).reason, "amount_not_verified");
-  assert.strictEqual(R.shouldRequestReceipt(pay({ aiFlags: ["duplicate_ref"] }), ENV).reason, "ai_flags:duplicate_ref");
+  // ค่าเริ่มต้น: แอดมินกดยืนยัน = ออกเลย แม้ยอดสลิปไม่ตรง (เช่น หัก ณ ที่จ่าย) หรือ AI ติดธง
+  assert.strictEqual(R.shouldRequestReceipt(pay({ amountMatch: false }), ENV).ok, true);
+  assert.strictEqual(R.shouldRequestReceipt(pay({ slipAmount: null, amountMatch: false }), ENV).ok, true);
+  assert.strictEqual(R.shouldRequestReceipt(pay({ aiFlags: ["amount_mismatch"], amountMatch: false }), ENV).ok, true);
+  // STRICT=1 คืนเกณฑ์เดิม
+  const STRICT = { ...ENV, RENT_RECEIPT_STRICT: "1" };
+  assert.strictEqual(R.shouldRequestReceipt(pay({ amountMatch: false }), STRICT).reason, "amount_not_verified");
+  assert.strictEqual(R.shouldRequestReceipt(pay({ slipAmount: null }), STRICT).reason, "amount_not_verified");
+  assert.strictEqual(R.shouldRequestReceipt(pay({ aiFlags: ["duplicate_ref"] }), STRICT).reason, "ai_flags:duplicate_ref");
+  assert.deepStrictEqual({ ...R.shouldRequestReceipt(pay(), STRICT) }, { ok: true });
 
   // handleConfirmedPayment with mocks
   function mk(payment, gasReply) {
@@ -104,8 +111,12 @@ const pay = (o = {}) => ({ id: "1", roomNumber: "310", status: "confirmed", amou
   await R.handleConfirmedPayment("1", t.deps);
   assert.ok(t.state.pushed[0].includes("http 500"));
 
-  // amount not verified -> no GAS call, admin told
+  // ยอดสลิปไม่ตรง (เช่น หัก ณ ที่จ่าย) -> ค่าเริ่มต้นยังเรียก GAS ออกใบเสร็จ ; STRICT=1 -> ไม่เรียก แจ้งแอดมิน
+  t = mk(pay({ amountMatch: false, aiFlags: ["amount_mismatch"] }), ok200({ ok: true, mode: "preview", results: [{ roomNumber: "310", status: "would_create" }] }));
+  await R.handleConfirmedPayment("1", t.deps);
+  assert.strictEqual(t.state.calls.length, 1);
   t = mk(pay({ amountMatch: false }), ok200({ ok: true, results: [] }));
+  t.deps.env = { ...ENV, RENT_RECEIPT_STRICT: "1" };
   await R.handleConfirmedPayment("1", t.deps);
   assert.strictEqual(t.state.calls.length, 0);
   assert.ok(t.state.pushed[0].includes("ออกเองใน Apartmentery"));
@@ -119,8 +130,8 @@ const pay = (o = {}) => ({ id: "1", roomNumber: "310", status: "confirmed", amou
   // หมายเหตุ = ค่าปรับ ; ไม่มีค่าปรับ = ว่าง
   const feeStore = { a: { roomNumber: "310", amount: 4272 }, b: { roomNumber: "103", amount: 4848 } };
   assert.strictEqual(R.feeNoteFor({ roomNumber: "310", slipAmount: 4272, receivedAt: "2026-12-05T05:00:00Z" }, feeStore), "");
-  assert.strictEqual(R.feeNoteFor({ roomNumber: "310", slipAmount: 4272, receivedAt: "2026-12-15T05:00:00Z" }, feeStore), "ค่าปรับชำระล่าช้า 8 วัน × 100 = 800 บาท (ยังไม่ได้รับ)");
-  assert.strictEqual(R.feeNoteFor({ roomNumber: "310", slipAmount: 5072, receivedAt: "2026-12-15T05:00:00Z" }, feeStore), "ค่าปรับชำระล่าช้า 8 วัน × 100 = 800 บาท (รับแล้ว แยกจากใบเสร็จนี้)");
+  assert.strictEqual(R.feeNoteFor({ roomNumber: "310", slipAmount: 4272, receivedAt: "2026-12-15T05:00:00Z" }, feeStore), "ค่าปรับชำระล่าช้า 8 วัน × 100 = 800 บาท");
+  assert.strictEqual(R.feeNoteFor({ roomNumber: "310", slipAmount: 5072, receivedAt: "2026-12-15T05:00:00Z" }, feeStore), "ค่าปรับชำระล่าช้า 8 วัน × 100 = 800 บาท"); // ไม่ขึ้นกับยอดสลิป (หัก ณ ที่จ่ายทำให้ยอดสลิปเชื่อไม่ได้)
   t = mk(pay({ roomNumber: "310, 103", slipAmount: 4272 + 4848, expectedAmount: 9120, receivedAt: "2026-12-15T05:00:00Z", date: null }), ok200({ ok: true, mode: "preview", results: [] }));
   t.deps.loadRooms = async () => ({ ...feeStore, a: { ...feeStore.a, invoiceLink: "https://aprty.co/i/A" }, b: { ...feeStore.b, invoiceLink: "https://aprty.co/i/B" } });
   await R.handleConfirmedPayment("1", t.deps);
@@ -141,8 +152,12 @@ const pay = (o = {}) => ({ id: "1", roomNumber: "310", status: "confirmed", amou
   await R.handleConfirmedPayment("1", t.deps);
   assert.strictEqual(t.state.calls[0].body.method, "transfer");
 
-  // manual entry: ยอดที่คีย์ไม่ตรง -> ไม่เรียก GAS แจ้งแอดมิน
+  // manual entry: ยอดที่คีย์ไม่ตรง -> ค่าเริ่มต้นยังออก (แอดมินกดยืนยันแล้ว) ; STRICT=1 -> ไม่เรียก GAS แจ้งแอดมิน
+  t = mk(pay({ manualEntry: true, slipAmount: 4000 }), ok200({ ok: true, mode: "preview", results: [{ roomNumber: "310", status: "would_create" }] }));
+  await R.handleConfirmedPayment("1", t.deps);
+  assert.strictEqual(t.state.calls.length, 1);
   t = mk(pay({ manualEntry: true, slipAmount: 4000 }), ok200({ ok: true, results: [] }));
+  t.deps.env = { ...ENV, RENT_RECEIPT_STRICT: "1" };
   await R.handleConfirmedPayment("1", t.deps);
   assert.strictEqual(t.state.calls.length, 0);
   assert.ok(t.state.pushed[0].includes("ไม่ตรงกับค่าเช่ารวม"));
